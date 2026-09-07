@@ -234,7 +234,7 @@ When a site externally changes `video.playbackRate` (e.g., the site's own speed 
 
 | Handler | Site | Key overrides |
 |---|---|---|
-| `YouTubeHandler` | youtube.com | Controller positioning, autohide CSS forwarding, video filtering |
+| `YouTubeHandler` | youtube.com | Player speed synchronization for captions, controller positioning, video filtering |
 | `NetflixHandler` | netflix.com | Controller positioning, custom seeking via postMessage |
 | `FacebookHandler` | facebook.com | Controller positioning, dynamic content observer |
 | `AmazonHandler` | amazon.com, primevideo.com | Controller positioning, size-based video filtering |

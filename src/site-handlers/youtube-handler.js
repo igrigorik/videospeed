@@ -18,6 +18,27 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
   }
 
   /**
+   * Keep YouTube's caption scheduler in sync with the media playback rate.
+   * Native ratechange events alone do not update the player's rate state.
+   * @param {HTMLMediaElement} video
+   * @param {number} speed
+   */
+  handleSpeedChange(video, speed) {
+    const player = video.closest('.html5-video-player, #movie_player');
+    try {
+      if (typeof player?.setPlaybackRate === 'function' && player.getPlaybackRate?.() !== speed) {
+        player.setPlaybackRate(speed);
+      }
+    } catch (error) {
+      // The player API may be unavailable while YouTube replaces a player.
+      window.VSC.logger.debug(`Could not sync YouTube playback rate: ${error.message}`);
+    }
+    // YouTube can clamp its own supported range. Preserve VSC's exact rate;
+    // caption sync outside the player's range remains best-effort.
+    video.playbackRate = speed;
+  }
+
+  /**
    * Get YouTube-specific controller positioning
    * @param {HTMLElement} parent - Parent element
    * @param {HTMLElement} video - Video element

@@ -1,6 +1,5 @@
 /**
- * Unit tests for YouTubeHandler.getControllerPosition
- * Verifies #player-controls scoping to prevent DOM promotion on main site.
+ * Unit tests for YouTube player integration and controller positioning.
  */
 
 import {
@@ -51,6 +50,67 @@ describe('YouTubeHandler', () => {
     expect(Handler.matches('www.youtube-nocookie.com')).toBe(true);
     expect(Handler.matches('music.youtube.com')).toBe(false);
     expect(Handler.matches('example.com')).toBe(false);
+  });
+
+  describe('playback rate synchronization', () => {
+    let handler, player, video;
+
+    beforeEach(() => {
+      handler = new window.VSC.YouTubeHandler();
+      ({ parent: player, video } = buildDOM({}));
+      let playerRate = 1;
+      player.getPlaybackRate = () => playerRate;
+      player.setPlaybackRate = vi.fn((rate) => {
+        playerRate = Math.min(4, rate);
+        video.playbackRate = playerRate;
+      });
+      return () => {
+        player.parentElement.remove();
+        vi.restoreAllMocks();
+      };
+    });
+
+    it('repairs only the containing player when the video already has the requested rate', () => {
+      const other = player.cloneNode(true);
+      other.setPlaybackRate = vi.fn();
+      player.parentElement.prepend(other);
+      video.playbackRate = 2;
+      vi.spyOn(window.VSC.siteHandlerManager, 'getCurrentHandler').mockReturnValue(handler);
+      new window.VSC.ActionHandler(window.VSC.videoSpeedConfig, null).writeRate(video, 2);
+      expect(player.getPlaybackRate()).toBe(2);
+      expect(video.playbackRate).toBe(2);
+      expect(other.setPlaybackRate).not.toHaveBeenCalled();
+    });
+
+    it('passes granular rates through and skips redundant player API calls', () => {
+      handler.handleSpeedChange(video, 1.7);
+      expect(player.getPlaybackRate()).toBe(1.7);
+      expect(video.playbackRate).toBe(1.7);
+      video.playbackRate = 1;
+      handler.handleSpeedChange(video, 1.7);
+      expect(video.playbackRate).toBe(1.7);
+      expect(player.setPlaybackRate).toHaveBeenCalledTimes(1);
+    });
+
+    it('preserves the requested media rate when YouTube clamps its own rate', () => {
+      handler.handleSpeedChange(video, 5);
+      expect(player.getPlaybackRate()).toBe(4);
+      expect(video.playbackRate).toBe(5);
+    });
+
+    it('falls back for a missing setter, a throwing setter, or a detached video', () => {
+      delete player.setPlaybackRate;
+      handler.handleSpeedChange(video, 2);
+      expect(video.playbackRate).toBe(2);
+      player.setPlaybackRate = () => {
+        throw new Error('Player is being replaced');
+      };
+      handler.handleSpeedChange(video, 3);
+      expect(video.playbackRate).toBe(3);
+      video.remove();
+      handler.handleSpeedChange(video, 1.5);
+      expect(video.playbackRate).toBe(1.5);
+    });
   });
 
   it('promotes insertion to parent when #player-controls is in scoped subtree (embed)', () => {

@@ -75,6 +75,24 @@ export default async function runYouTubeE2ETests() {
       const newSpeed = await getVideoSpeed(page, 'video.html5-main-video');
       assert.true(newSpeed > initialSpeed, 'Speed should increase on YouTube');
 
+      const { isAd, playerSpeed } = await page.$eval('video.html5-main-video', (video) => {
+        const player = video.closest('.html5-video-player');
+        return {
+          isAd: player.classList.contains('ad-showing'),
+          playerSpeed: player.getPlaybackRate(),
+        };
+      });
+      // Ads can pin the player to 1x even when VSC changes the media rate.
+      if (isAd) {
+        console.log('   Skipping caption rate comparison during a YouTube ad');
+      } else {
+        assert.equal(
+          playerSpeed,
+          newSpeed,
+          'YouTube caption scheduler must use the extension speed'
+        );
+      }
+
       console.log(`   📊 Speed changed from ${initialSpeed} to ${newSpeed}`);
     });
 
