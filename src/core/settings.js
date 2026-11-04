@@ -72,6 +72,9 @@ if (!window.VSC.VideoSpeedConfig) {
         this._ownSpeedWrites.splice(echoIndex, 1);
         return;
       }
+      if (this.settings.syncSpeedAcrossTabs === false) {
+        return;
+      }
       if (typeof speed !== 'number' || !Number.isFinite(speed) || speed === this.settings.lastSpeed) {
         return;
       }
@@ -190,6 +193,7 @@ if (!window.VSC.VideoSpeedConfig) {
 
         // Apply loaded settings
         this.settings.rememberSpeed = Boolean(storage.rememberSpeed);
+        this.settings.syncSpeedAcrossTabs = storage.syncSpeedAcrossTabs !== false;
 
         // lastSpeed = the arbitration authority. null means "VSC has no
         // opinion this session" — the arbiter then leaves the rate alone.

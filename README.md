@@ -52,7 +52,8 @@ we don't read at a fixed pace, and we shouldn't watch at one either.
 - Added Fullscreen as a configurable shortcut action in Options > Shortcuts
 - Added close and Reset buttons
 - Enables dragging of the speed indicator and automatically saves its position on drag end (Reset to default position = Ctrl + double click on speed indicator)
-- The speed change will affect all open tabs in the browser
+- The speed change will affect all open tabs in the browser (can by turned off)
+- Pixel-precise controller positioning (A ✥ button in the expanded controller opens a separate on-screen arrow pad (▲ ◀ ▶ ▼ and ×) in the bottom-right corner of the page. )
 
 ## Default keyboard shortcuts
 

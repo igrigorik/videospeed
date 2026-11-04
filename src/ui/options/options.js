@@ -723,6 +723,7 @@ async function save_options() {
     Array.from(document.querySelectorAll('.customs')).forEach((item) => createKeyBindings(item));
 
     const rememberSpeed = document.getElementById('rememberSpeed').checked;
+    const syncSpeedAcrossTabs = document.getElementById('syncSpeedAcrossTabs').checked;
     const exclusiveKeys = document.getElementById('exclusiveKeys').checked;
     const audioBoolean = document.getElementById('audioBoolean').checked;
     const showRemainingTime = document.getElementById('showRemainingTime').checked;
@@ -764,6 +765,7 @@ async function save_options() {
     // Use VideoSpeedConfig to save settings (sync storage)
     const settingsToSave = {
       rememberSpeed: rememberSpeed,
+      syncSpeedAcrossTabs: syncSpeedAcrossTabs,
       exclusiveKeys: exclusiveKeys,
       audioBoolean: audioBoolean,
       showRemainingTime: showRemainingTime,
@@ -811,6 +813,7 @@ async function restore_options() {
     const storage = window.VSC.videoSpeedConfig.settings;
 
     document.getElementById('rememberSpeed').checked = storage.rememberSpeed;
+    document.getElementById('syncSpeedAcrossTabs').checked = storage.syncSpeedAcrossTabs !== false;
     document.getElementById('exclusiveKeys').checked = storage.exclusiveKeys;
     document.getElementById('audioBoolean').checked = storage.audioBoolean;
     document.getElementById('showRemainingTime').checked = storage.showRemainingTime !== false;

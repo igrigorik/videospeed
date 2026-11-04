@@ -156,6 +156,7 @@ class ShadowDOMManager {
       button.rw {
         opacity: 0.65;
       }
+
     `;
     shadow.appendChild(style);
 
@@ -184,6 +185,7 @@ class ShadowDOMManager {
       { action: 'faster', text: '+', class: '' },
       { action: 'advance', text: '»', class: 'rw' },
       { action: 'reset', text: '↺', class: '' },
+      { action: 'move', text: '✥', class: '' },
       { action: 'display', text: '×', class: 'hideButton' },
     ];
 

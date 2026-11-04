@@ -17,7 +17,7 @@ class ControlsManager {
    */
   setupControlEvents(shadow, video) {
     this.setupDragHandler(shadow, video);
-    this.setupButtonHandlers(shadow);
+    this.setupButtonHandlers(shadow, video);
     this.setupWheelHandler(shadow, video);
     this.setupClickPrevention(shadow);
   }
@@ -86,16 +86,133 @@ class ControlsManager {
   }
 
   /**
-   * Set up button click handlers
+   * Arrow-pad mode: move the controller 1px per press (repeating while held)
+   * and persist the position when the mode is closed.
    * @param {ShadowRoot} shadow - Shadow root
+   * @param {HTMLVideoElement} video - Associated video element
    * @private
    */
-  setupButtonHandlers(shadow) {
-    shadow.querySelectorAll('button').forEach((button) => {
+  setupNudgeMode(shadow, video) {
+    const controller = shadow.querySelector('#controller');
+    const deltas = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+    let repeatTimer = null;
+    let repeatInterval = null;
+    let pad = null;
+
+    const stopRepeat = () => {
+      clearTimeout(repeatTimer);
+      clearInterval(repeatInterval);
+      repeatTimer = repeatInterval = null;
+    };
+
+    const move = (dx, dy) => {
+      controller.style.left = `${(parseInt(controller.style.left) || 0) + dx}px`;
+      controller.style.top = `${(parseInt(controller.style.top) || 0) + dy}px`;
+    };
+
+    const close = () => {
+      stopRepeat();
+      pad?.remove();
+      pad = null;
+      const top = parseInt(controller.style.top) || 0;
+      const left = parseInt(controller.style.left) || 0;
+      const def = video?.vsc?.defaultPosition || { top: 0, left: 0 };
+      const isDefault = top === def.top && left === def.left;
+      this.config.saveControllerPosition?.(isDefault ? null : { top, left });
+    };
+
+    // The pad lives in its own fixed-position host on <body>, outside the
+    // indicator, so the indicator keeps its collapsed size while being moved.
+    const open = () => {
+      if (pad) {
+        return;
+      }
+      pad = document.createElement('vsc-nudge-pad');
+      pad.style.cssText = 'all: initial; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;';
+      const root = pad.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = `
+        .pad {
+          display: grid;
+          grid-template-columns: repeat(3, 48px);
+          grid-template-rows: repeat(3, 48px);
+          grid-template-areas: "close up ." "left . right" ". down .";
+          gap: 6px;
+          padding: 8px;
+          background: rgba(0, 0, 0, 0.75);
+          border-radius: 10px;
+        }
+        button {
+          font-size: 20px;
+          border: 0;
+          border-radius: 8px;
+          background: white;
+          color: black;
+          cursor: pointer;
+          touch-action: none;
+          user-select: none;
+        }
+        button:active { background: #2196f3; color: white; }
+      `;
+      root.appendChild(style);
+      const grid = document.createElement('div');
+      grid.className = 'pad';
+      [
+        ['up', '▲'],
+        ['left', '◀'],
+        ['close', '×'],
+        ['right', '▶'],
+        ['down', '▼'],
+      ].forEach(([kind, text]) => {
+        const button = document.createElement('button');
+        button.textContent = text;
+        button.style.gridArea = kind;
+        button.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (kind === 'close') {
+            close();
+            return;
+          }
+          const [dx, dy] = deltas[kind];
+          move(dx, dy);
+          stopRepeat();
+          repeatTimer = setTimeout(() => {
+            repeatInterval = setInterval(() => move(dx, dy), 40);
+          }, 400);
+        });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) =>
+          button.addEventListener(type, stopRepeat)
+        );
+        grid.appendChild(button);
+      });
+      root.appendChild(grid);
+      (controller.ownerDocument.body || controller.ownerDocument.documentElement).appendChild(pad);
+    };
+
+    return open;
+  }
+
+
+  /**
+   * Set up button click handlers
+   * @param {ShadowRoot} shadow - Shadow root
+   * @param {HTMLVideoElement} video - Associated video element
+   * @private
+   */
+  setupButtonHandlers(shadow, video) {
+    const openNudgePad = this.setupNudgeMode(shadow, video);
+
+    shadow.querySelectorAll('button[data-action]').forEach((button) => {
       // Click handler
       button.addEventListener(
         'click',
         (e) => {
+          if (e.target.dataset['action'] === 'move') {
+            openNudgePad();
+            e.stopPropagation();
+            return;
+          }
           this.actionHandler.runAction(
             e.target.dataset['action'],
             this.config.getKeyBinding(e.target.dataset['action']),
