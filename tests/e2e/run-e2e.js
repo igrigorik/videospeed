@@ -2,7 +2,7 @@
 
 /**
  * E2E test runner for Video Speed Controller Chrome Extension
- * Usage: node tests/e2e/run-e2e.js [youtube|basic|settings|display|arbitration|lifecycle|boundary|all]
+ * Usage: node tests/e2e/run-e2e.js [youtube|basic|settings|display|arbitration|lifecycle|boundary|discovery|all]
  */
 
 import { pathToFileURL, fileURLToPath } from 'url';
@@ -45,6 +45,8 @@ async function runE2ETests() {
     testFiles = ['lifecycle.e2e.js'];
   } else if (testType === 'boundary') {
     testFiles = ['settings-boundary.e2e.js'];
+  } else if (testType === 'discovery') {
+    testFiles = ['shadow-discovery.e2e.js'];
   } else {
     // Run all tests
     testFiles = [
@@ -55,6 +57,7 @@ async function runE2ETests() {
       'speed-arbitration.e2e.js',
       'lifecycle.e2e.js',
       'settings-boundary.e2e.js',
+      'shadow-discovery.e2e.js',
     ];
   }
 

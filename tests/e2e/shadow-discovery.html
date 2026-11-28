@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Shadow DOM Media Discovery Test</title>
+  </head>
+  <body>
+    <h1>Shadow DOM media discovery</h1>
+    <p>One case per page load, chosen with <code>?case=</code>. See docs/media-discovery.md.</p>
+    <div id="stage"></div>
+    <script>
+      // A <video controls> playing an audio file: real, loadable media that
+      // the gif-video filter (muted + loop + no controls) leaves alone.
+      const media = (tag = 'video') => {
+        const element = document.createElement(tag);
+        element.controls = true;
+        element.src = 'fixtures/test.wav';
+        element.className = 'target';
+        return element;
+      };
+      const stage = document.getElementById('stage');
+      const definePlayer = (name) =>
+        customElements.define(
+          name,
+          class extends HTMLElement {
+            constructor() {
+              super();
+              this.attachShadow({ mode: 'open' }).append(media());
+            }
+          }
+        );
+
+      const cases = {
+        // Media in a shadow root at load, next to ordinary media. The light
+        // scan succeeding used to cancel the only scan that looks in shadow DOM.
+        'beside-light-media'() {
+          const light = media('audio');
+          light.className = 'light';
+          const host = document.createElement('div');
+          host.attachShadow({ mode: 'open' }).append(media());
+          stage.append(light, host);
+        },
+        // A custom element already on the page whose definition arrives late.
+        // Upgrading it attaches a shadow root without any DOM mutation.
+        'late-definition'() {
+          stage.append(document.createElement('late-player'));
+          setTimeout(() => definePlayer('late-player'), 2500);
+        },
+        // A shadow root that exists at load and only later renders its media.
+        'late-render'() {
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const slot = document.createElement('div');
+          root.append(slot);
+          stage.append(host);
+          setTimeout(() => slot.append(media()), 2500);
+        },
+        // An undefined custom element inserted after startup, defined later.
+        'inserted-then-defined'() {
+          setTimeout(() => stage.append(document.createElement('later-player')), 1500);
+          setTimeout(() => definePlayer('later-player'), 3000);
+        },
+        // Known limit: an ordinary element that gains a shadow root later.
+        // Nothing observable happens, so this is expected to stay undiscovered.
+        'late-attach-on-plain-element'() {
+          const host = document.createElement('div');
+          stage.append(host);
+          setTimeout(() => host.attachShadow({ mode: 'open' }).append(media()), 2500);
+        },
+      };
+
+      const selected = new URLSearchParams(location.search).get('case');
+      if (cases[selected]) {
+        cases[selected]();
+      }
+    </script>
+  </body>
+</html>

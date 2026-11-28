@@ -124,6 +124,14 @@ or precedence rule. Run `npm test`, `npm run test:tlc`, `npm run build`, and
 the Chrome matrix checks the real adopted shadow stylesheet. Neither replaces
 the other.
 
+## Changing media discovery
+
+How VSC finds media elements is governed by `docs/media-discovery.md`. PRs
+touching the startup scans, the mutation observers, or shadow-DOM handling
+must say which signal or known limit they change, and must not add a timer
+that guesses when a page is ready. Run `npm test`, `npm run build`, and
+`node tests/e2e/run-e2e.js discovery`.
+
 ## Optional
 
 ### Run Git Hooks Manually

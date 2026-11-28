@@ -5,13 +5,24 @@
 window.VSC = window.VSC || {};
 
 class VideoMutationObserver {
-  constructor(config, onVideoFound, onVideoRemoved, mediaObserver) {
+  constructor(config, onVideoFound, onVideoRemoved, mediaObserver, onDefinition = () => {}) {
     this.config = config;
     this.onVideoFound = onVideoFound;
     this.onVideoRemoved = onVideoRemoved;
     this.mediaObserver = mediaObserver;
+    this.onDefinition = onDefinition;
     this.observer = null;
-    this.shadowObservers = new Map();
+
+    // Discovery contract (docs/media-discovery.md): every open shadow root is
+    // watched from the moment it is known. One observer serves all of them;
+    // the WeakSet only prevents double registration and never keeps a
+    // removed root alive.
+    this.shadowObserver = null;
+    this.watchedShadowRoots = new WeakSet();
+    // Custom element names seen without a definition. Names, never elements:
+    // most hyphenated tags on framework pages are never defined, and holding
+    // their elements would pin detached DOM for the life of the page.
+    this.awaitedDefinitions = new Set();
   }
 
   /**
@@ -204,6 +215,9 @@ class VideoMutationObserver {
         this.onVideoRemoved(node);
       }
     } else {
+      if (added) {
+        this.awaitDefinition(node);
+      }
       this.processNodeChildren(node, parent, added);
     }
   }
@@ -236,34 +250,71 @@ class VideoMutationObserver {
   }
 
   /**
-   * Set up observer for shadow root
+   * Watch a shadow root for media added to it later. Idempotent.
    * @param {ShadowRoot} shadowRoot - Shadow root to observe
-   * @private
    */
   observeShadowRoot(shadowRoot) {
-    if (this.shadowObservers.has(shadowRoot)) {
-      return; // Already observing
+    if (this.watchedShadowRoots.has(shadowRoot)) {
+      return;
     }
 
-    const shadowObserver = new MutationObserver((mutations) => {
-      requestIdleCallback(
-        () => {
-          this.processMutations(mutations);
-        },
-        { timeout: 500 }
-      );
-    });
+    if (!this.shadowObserver) {
+      this.shadowObserver = new MutationObserver((mutations) => {
+        requestIdleCallback(
+          () => {
+            this.processMutations(mutations);
+          },
+          { timeout: 500 }
+        );
+      });
+    }
 
-    const observerOptions = {
+    this.shadowObserver.observe(shadowRoot, {
       attributeFilter: ['aria-hidden', 'data-focus-method'],
       childList: true,
       subtree: true,
-    };
-
-    shadowObserver.observe(shadowRoot, observerOptions);
-    this.shadowObservers.set(shadowRoot, shadowObserver);
+    });
+    this.watchedShadowRoots.add(shadowRoot);
 
     window.VSC.logger.debug('Shadow root observer added');
+  }
+
+  /**
+   * A custom element with no definition yet has no shadow root to watch, and
+   * gaining one on upgrade is not a DOM mutation. Ask the registry to say
+   * when its name is defined; upgrade runs synchronously inside define(), so
+   * the roots exist by the time onDefinition fires.
+   * @param {Element} element - Element met by a scan or a mutation walk
+   */
+  awaitDefinition(element) {
+    const name = element.localName;
+    if (!name || !name.includes('-') || this.awaitedDefinitions.has(name)) {
+      return;
+    }
+    // Our own controller host is hyphenated but never registered.
+    if (name.startsWith('vsc-')) {
+      return;
+    }
+
+    const registry = element.ownerDocument?.defaultView?.customElements;
+    if (!registry || registry.get(name)) {
+      return;
+    }
+
+    this.awaitedDefinitions.add(name);
+    registry.whenDefined(name).then(
+      () => {
+        // stop() may have run while the definition was pending.
+        if (this.awaitedDefinitions.delete(name)) {
+          window.VSC.logger.debug(`Custom element <${name}> defined, rescanning`);
+          this.onDefinition();
+        }
+      },
+      () => {
+        // Hyphenated names that can never be custom elements (font-face,
+        // annotation-xml, ...) reject. Nothing to wait for.
+      }
+    );
   }
 
   /**
@@ -284,11 +335,12 @@ class VideoMutationObserver {
       this.observer = null;
     }
 
-    // Clean up shadow observers
-    for (const shadowObserver of this.shadowObservers.values()) {
-      shadowObserver.disconnect();
+    if (this.shadowObserver) {
+      this.shadowObserver.disconnect();
+      this.shadowObserver = null;
     }
-    this.shadowObservers.clear();
+    this.watchedShadowRoots = new WeakSet();
+    this.awaitedDefinitions.clear();
 
     window.VSC.logger.debug('Video mutation observer stopped');
   }

@@ -13,6 +13,12 @@ class VideoSpeedExtension {
     // a still-connected unready media element can otherwise revive a
     // controller after extension teardown has released its dependencies.
     this.deferredMediaListeners = new Map();
+    // Deep scan bookkeeping: one walk at a time, with a request that arrives
+    // mid-walk folded into a single follow-up walk.
+    this.deepScanRunning = false;
+    this.deepScanRequested = false;
+    // Media the deep scan found, waiting for an idle period to be attached.
+    this.discoveredMedia = [];
     this.acceptingMedia = true;
     this.initialized = false;
   }
@@ -103,18 +109,18 @@ class VideoSpeedExtension {
   }
 
   /**
-   * Perform media scanning in a non-blocking way
+   * Initial media discovery (docs/media-discovery.md).
    * @param {Document} document - Document to scan
    */
   deferredMediaScan(document) {
-    // Split media scanning into smaller chunks to avoid blocking
-    const performChunkedScan = () => {
+    const performScan = () => {
       try {
         if (!this.acceptingMedia) {
           return;
         }
 
-        // Use a lighter initial scan - avoid expensive shadow DOM traversal initially
+        // Light DOM first: one native query, so an ordinary page gets its
+        // controller without waiting for the walk below.
         const lightMedia = this.mediaObserver.scanForMediaLight(document);
 
         lightMedia.forEach((media) => {
@@ -125,50 +131,102 @@ class VideoSpeedExtension {
           `Attached controllers to ${lightMedia.length} media elements (light scan)`
         );
 
-        // Schedule comprehensive scan for later if needed
-        if (lightMedia.length === 0) {
-          this.scheduleComprehensiveScan(document);
-        }
+        // Always follow with the deep scan. What the light scan found says
+        // nothing about media inside shadow roots on the same page.
+        this.requestDeepScan(document);
       } catch (error) {
         this.logger.error(`Failed to scan media elements: ${error.message}`);
       }
     };
 
     if (window.requestIdleCallback) {
-      requestIdleCallback(performChunkedScan);
+      requestIdleCallback(performScan);
     } else {
-      setTimeout(performChunkedScan, 200);
+      setTimeout(performScan, 200);
     }
   }
 
   /**
-   * Schedule a comprehensive scan if the light scan didn't find anything
-   * @param {Document} document - Document to scan comprehensively
+   * Walk the document and its open shadow roots: attach to media found
+   * there, start watching every root, and subscribe to the definition of
+   * custom elements that have none yet. Runs at startup and again whenever
+   * such a definition arrives, since an upgrade attaches shadow roots without
+   * any DOM mutation to observe.
+   *
+   * A request that arrives while a walk is running is folded into one
+   * follow-up walk, so a burst of definitions costs at most two walks.
+   * @param {Document} document - Document to scan
    */
-  scheduleComprehensiveScan(document) {
-    // Only do comprehensive scan if we didn't find any media with light scan
-    setTimeout(() => {
-      try {
-        if (!this.acceptingMedia) {
+  requestDeepScan(document) {
+    if (!this.acceptingMedia) {
+      return;
+    }
+    this.deepScanRequested = true;
+    if (this.deepScanRunning) {
+      return;
+    }
+    this.deepScanRunning = true;
+
+    const isActive = () => this.acceptingMedia;
+    const walk = async () => {
+      while (this.deepScanRequested && isActive()) {
+        this.deepScanRequested = false;
+        const { mediaObserver, mutationObserver } = this;
+        if (!mediaObserver || !mutationObserver) {
           return;
         }
-
-        const comprehensiveMedia = this.mediaObserver.scanAll(document);
-
-        comprehensiveMedia.forEach((media) => {
-          // Skip if already has controller
-          if (!media.vsc) {
-            this.onVideoFound(media, media.parentElement || media.parentNode);
-          }
-        });
-
-        this.logger.info(
-          `Comprehensive scan found ${comprehensiveMedia.length} additional media elements`
+        await mediaObserver.scanDeep(
+          document,
+          {
+            onMedia: (media) => this.attachWhenIdle(media),
+            onShadowRoot: (shadowRoot) => mutationObserver.observeShadowRoot(shadowRoot),
+            onCustomElement: (element) => mutationObserver.awaitDefinition(element),
+          },
+          isActive
         );
-      } catch (error) {
-        this.logger.error(`Failed comprehensive media scan: ${error.message}`);
       }
-    }, 1000); // Wait 1 second before comprehensive scan
+    };
+
+    window.VSC.DomUtils.runInBackground(walk)
+      .catch((error) => {
+        this.logger.error(`Deep media scan failed: ${error.message}`);
+      })
+      .finally(() => {
+        this.deepScanRunning = false;
+      });
+  }
+
+  /**
+   * Hand scan-discovered media to an idle period. The scan itself is
+   * read-only and runs whenever the page has no work queued; inserting a
+   * controller is a DOM mutation, and those wait for a genuinely idle
+   * moment like every other attachment path.
+   * @param {HTMLMediaElement} media - Media element found by the deep scan
+   * @private
+   */
+  attachWhenIdle(media) {
+    if (media.vsc || this.deferredMediaListeners.has(media)) {
+      return;
+    }
+
+    this.discoveredMedia.push(media);
+    if (this.discoveredMedia.length > 1) {
+      return; // A flush is already scheduled for this batch.
+    }
+
+    const attach = () => {
+      const batch = this.discoveredMedia;
+      this.discoveredMedia = [];
+      for (const found of batch) {
+        this.onVideoFound(found, found.parentElement || found.parentNode);
+      }
+    };
+
+    if (window.requestIdleCallback) {
+      requestIdleCallback(attach);
+    } else {
+      setTimeout(attach, 0);
+    }
   }
 
   /**
@@ -303,7 +361,8 @@ class VideoSpeedExtension {
       this.config,
       (video, parent) => this.onVideoFound(video, parent),
       (video) => this.onVideoRemoved(video),
-      this.mediaObserver
+      this.mediaObserver,
+      () => this.requestDeepScan(document)
     );
   }
 
@@ -402,6 +461,8 @@ class VideoSpeedExtension {
     // not yet reached the point where there are resources to clean up.
     this.acceptingMedia = false;
     this.clearDeferredMediaListeners();
+    this.discoveredMedia = [];
+    this.deepScanRequested = false;
 
     if (!this.initialized) {
       return;
