@@ -238,6 +238,42 @@ describe('EventManager', () => {
     }
   });
 
+  it('corrects silently once a page has countered the announced correction', async () => {
+    // A player that vetoes on a later task (Twitch's worker-backed clamp,
+    // #1651) is invisible to the synchronous rewrite proof. Each observed
+    // rate above its cap is answered with the cap after the dispatch ends.
+    const world = await createRealRateWorld(3.0);
+    const { config, eventManager, video } = world;
+    const observedRates = [];
+    video.addEventListener('ratechange', () => observedRates.push(video.playbackRate));
+    const pageClampsLater = () => {
+      video.playbackRate = 2.0;
+      dispatchRateChange(video);
+    };
+
+    try {
+      eventManager.arbitration.noteWrite(video, 3.0);
+      dispatchRateChange(video);
+
+      pageClampsLater();
+      expect(video.playbackRate).toBe(3.0);
+      dispatchRateChange(video);
+      expect(observedRates).toEqual([3.0, 3.0]);
+
+      pageClampsLater();
+      expect(video.playbackRate).toBe(3.0);
+      dispatchRateChange(video);
+
+      // The second correction never reached the page, so nothing answers it.
+      expect(observedRates).toEqual([3.0, 3.0]);
+      expect(config.settings.lastSpeed).toBe(3.0);
+      expect(fightCount(eventManager.arbitration, video)).toBe(2);
+      expect(eventManager.arbitration.conflicts.get(video).mode).toBe('HOLDING');
+    } finally {
+      world.cleanup();
+    }
+  });
+
   it('tokens are consume-once: a second identical rate is treated as external', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();

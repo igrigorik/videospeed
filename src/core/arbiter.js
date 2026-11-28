@@ -33,7 +33,7 @@ const RATE_CLASSES = Object.freeze({
 });
 
 const ARBITER_EFFECTS = Object.freeze({
-  WRITE: 'WRITE', // set one video.playbackRate
+  WRITE: 'WRITE', // set one video.playbackRate; `silent` hides its echo from the page
   PERSIST: 'PERSIST', // claim shared session authority
   SYNC_UI: 'SYNC_UI', // update one controller's speed indicator only
 });
@@ -91,6 +91,15 @@ function makeState(mode, desired, fightCount, warQuiet, rearmBudget, temporaryOv
 
 function effect(type, speed) {
   return Object.freeze({ type, speed });
+}
+
+/**
+ * A register write whose native echo the adapter hides from the page.
+ * @param {number} speed
+ * @returns {Object}
+ */
+function silentWrite(speed) {
+  return Object.freeze({ type: ARBITER_EFFECTS.WRITE, speed, silent: true });
 }
 
 /**
@@ -210,7 +219,16 @@ function step(state, event, options = {}) {
                   warQuiet,
                   activeState.rearmBudget
                 ),
-                effects: [effect(ARBITER_EFFECTS.WRITE, activeState.desired)],
+                // Announce a correction once per fight. A divergence that
+                // follows the announced correction means the page either
+                // vetoes what it observes or ignores it; repeating the
+                // announcement can only provoke the veto again, so every
+                // later correction in this fight is silent.
+                effects: [
+                  activeState.fightCount === 0
+                    ? effect(ARBITER_EFFECTS.WRITE, activeState.desired)
+                    : silentWrite(activeState.desired),
+                ],
               };
             }
 

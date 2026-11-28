@@ -34,6 +34,7 @@ const cachePath = path.join(cacheDir, `tla2tools-${TLC.version}-${TLC.sha256}.ja
 const metadataRoot = path.join(cacheDir, 'runs');
 const MODELS = Object.freeze([
   { module: 'SpeedArbiter', config: 'SpeedArbiter.cfg' },
+  { module: 'SpeedArbiter', config: 'SpeedArbiterReactive.cfg' },
   { module: 'ControllerVisibility', config: 'ControllerVisibility.cfg' },
 ]);
 
@@ -117,7 +118,7 @@ async function runModel(jarPath, model) {
   const metadataDir = await fs.mkdtemp(
     path.join(metadataRoot, `run-${model.module.toLowerCase()}-`)
   );
-  console.log(`\nRunning ${model.module}.tla`);
+  console.log(`\nRunning ${model.module}.tla with ${model.config}`);
 
   try {
     const child = spawn(
