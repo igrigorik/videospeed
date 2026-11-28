@@ -54,8 +54,9 @@ class SpeedArbitration {
 
   /**
    * Record an extension-issued register write for the media-local echo filter.
-   * A causally proven feedback-loop retry may hide its echo from page listeners;
-   * ordinary writes remain observable.
+   * A silent correction (a repeat within one fight, or the retry after a
+   * causally proven veto) hides its echo from page listeners; every other
+   * write remains observable.
    * @param {HTMLMediaElement} video
    * @param {number} rate
    * @param {{suppressPropagation?: boolean}} [options]
@@ -518,11 +519,16 @@ class SpeedArbitration {
 
     if (next.fightCount > previousFightCount) {
       this.armFightTimer(conflict);
+      // The arbiter marks every correction after a fight's first as silent;
+      // a causally proven synchronous veto needs no announced attempt at all.
+      const silent =
+        suppressRetryEcho ||
+        effects.some((entry) => entry.type === A.EFFECTS.WRITE && entry.silent);
       window.VSC.logger.info(
-        `Fight detection: attempt ${next.fightCount}, site rate ${rawRate} -> re-applying ${state.desired} (input ${inputAge}ms ago)`
+        `Fight detection: attempt ${next.fightCount}, site rate ${rawRate} -> re-applying ${state.desired}${silent ? ' silently' : ''} (input ${inputAge}ms ago)`
       );
       this.eventManager?.actionHandler?.writeRate(video, state.desired, {
-        suppressEchoPropagation: suppressRetryEcho,
+        suppressEchoPropagation: silent,
       });
       event.stopImmediatePropagation();
       return;

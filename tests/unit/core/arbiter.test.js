@@ -80,6 +80,28 @@ describe('SpeedArbiter local conflict transitions', () => {
     expect(result.effects).toEqual([{ type: EFFECTS.WRITE, speed: 1.5 }]);
   });
 
+  it('announces only the first correction of a fight and writes the rest silently', () => {
+    const diverge = { type: EVENTS.EXT_RATE, speed: 1.0, rateClass: RATE_CLASSES.AUTONOMOUS };
+    let state = holding(1.5);
+    const writes = [];
+    for (let i = 0; i < A.DEFAULT_MAX_FIGHT; i += 1) {
+      const result = A.step(state, diverge);
+      writes.push(...result.effects);
+      state = result.state;
+    }
+
+    expect(writes).toEqual([
+      { type: EFFECTS.WRITE, speed: 1.5 },
+      { type: EFFECTS.WRITE, speed: 1.5, silent: true },
+      { type: EFFECTS.WRITE, speed: 1.5, silent: true },
+      { type: EFFECTS.WRITE, speed: 1.5, silent: true },
+    ]);
+
+    // A forgiven window starts a new fight, which is announced again.
+    const forgiven = A.step(state, { type: EVENTS.FIGHT_WINDOW_EXPIRE }).state;
+    expect(A.step(forgiven, diverge).effects).toEqual([{ type: EFFECTS.WRITE, speed: 1.5 }]);
+  });
+
   it('locally suppresses an activity-context surrender without discarding desired authority', () => {
     const suppressed = exhaustWar(holding(1.5), false);
 

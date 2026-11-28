@@ -19,13 +19,19 @@
 (* USER_INTENT, AUTONOMOUS, and INIT_NOISE. A recognized temporary native  *)
 (* override is modeled as its own start/end pair; gesture ownership, pointer *)
 (* lifecycle, and echo queues remain adapter refinements tested in JS.      *)
+(*                                                                         *)
+(* Echo visibility is modeled only as far as the arbiter decides it: a      *)
+(* fight's first correction is announced to the page, later ones are       *)
+(* silent. The Reactive constant selects the environment that makes this   *)
+(* observable: a page that writes only in answer to an announced write.    *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   Speeds,      \* e.g. {"one", "fast"}; must contain "one"
   Videos,      \* e.g. {"A", "B"}
-  MaxFight     \* local fight budget per window (implementation default: 4)
+  MaxFight,    \* local fight budget per window (implementation default: 4)
+  Reactive     \* TRUE: the page writes only in answer to a VSC write it observed
 
 None == "NONE"
 ModeValues == {"NoOpinion", "Holding", "Rearmable", "Suppressed"}
@@ -36,6 +42,7 @@ ASSUME /\ "one" \in Speeds
        /\ None \notin Speeds
        /\ Cardinality(Videos) >= 2
        /\ MaxFight \in Nat /\ MaxFight > 0
+       /\ Reactive \in BOOLEAN
 
 VARIABLES
   rate,                 \* [Videos -> Speeds], each video.playbackRate
@@ -51,13 +58,19 @@ VARIABLES
   warQuiet,             \* [Videos -> BOOLEAN], every fight in this local war quiet
   rearmBudget,          \* [Videos -> 0..1], local quiet-war re-arms remaining
   temporary,            \* [Videos -> BOOLEAN], local native hold overlay
+  announced,            \* [Videos -> BOOLEAN], page observed an unanswered VSC write
   authorityClaim        \* ghost: this transition began a fresh shared epoch
 
 vars ==
   <<rate, desired, stored, rememberEnabled, attached, mode, fightCount, pending,
-    pendingClass, pendingQuiet, warQuiet, rearmBudget, temporary, authorityClaim>>
+    pendingClass, pendingQuiet, warQuiet, rearmBudget, temporary, announced,
+    authorityClaim>>
 
 Replace(f, i, value) == [j \in Videos |-> IF j = i THEN value ELSE f[j]]
+
+(* Echo visibility matters only to a reactive page. Tracking it solely in
+   that environment keeps the adversarial model's state space unchanged. *)
+Observed(i, visible) == IF Reactive THEN Replace(announced, i, visible) ELSE announced
 
 CanRearm(i) == warQuiet[i] /\ pendingQuiet[i] /\ rearmBudget[i] > 0
 
@@ -75,6 +88,7 @@ TypeOK ==
   /\ warQuiet \in [Videos -> BOOLEAN]
   /\ rearmBudget \in [Videos -> 0..1]
   /\ temporary \in [Videos -> BOOLEAN]
+  /\ announced \in [Videos -> BOOLEAN]
   /\ authorityClaim \in BOOLEAN
 
 (***************************************************************************)
@@ -97,6 +111,7 @@ Init ==
   /\ warQuiet = [i \in Videos |-> TRUE]
   /\ rearmBudget = [i \in Videos |-> 1]
   /\ temporary = [i \in Videos |-> FALSE]
+  /\ announced = [i \in Videos |-> FALSE]
   /\ authorityClaim = FALSE
 
 (* A VSC action starts one fresh shared authority generation. In production
@@ -112,6 +127,7 @@ UserSet(i, v) ==
   /\ warQuiet' = [j \in Videos |-> TRUE]
   /\ rearmBudget' = [j \in Videos |-> 1]
   /\ temporary' = Replace(temporary, i, FALSE)
+  /\ announced' = IF rate[i] # v THEN Observed(i, TRUE) ELSE announced
   /\ authorityClaim' = TRUE
   /\ UNCHANGED <<rememberEnabled, attached, pending, pendingClass, pendingQuiet>>
 
@@ -121,6 +137,8 @@ UserSet(i, v) ==
 SiteWrite(i, v, c, q) ==
   /\ attached[i]
   /\ ~pending[i]
+  /\ Reactive => announced[i]
+  /\ announced' = Observed(i, FALSE)
   /\ rate' = Replace(rate, i, v)
   /\ pending' = Replace(pending, i, TRUE)
   /\ pendingClass' = Replace(pendingClass, i, c)
@@ -145,10 +163,11 @@ ObserveUserIntent(i) ==
   /\ rearmBudget' = [j \in Videos |-> 1]
   /\ temporary' = Replace(temporary, i, FALSE)
   /\ authorityClaim' = TRUE
-  /\ UNCHANGED <<rate, rememberEnabled, attached>>
+  /\ UNCHANGED <<rate, rememberEnabled, attached, announced>>
 
 (* AUTONOMOUS divergence within i's local budget: re-assert shared desired
-   only on i. No other media's counter, phase, or register changes. *)
+   only on i. No other media's counter, phase, or register changes. Only the
+   first correction of a fight is announced; the rest are silent. *)
 ObserveAutonomousFight(i) ==
   /\ attached[i]
   /\ pending[i]
@@ -169,6 +188,7 @@ ObserveAutonomousFight(i) ==
        IF fightCount[i] = 0 THEN pendingQuiet[i] ELSE warQuiet[i] /\ pendingQuiet[i]
      )
   /\ rearmBudget' = rearmBudget
+  /\ announced' = Observed(i, fightCount[i] = 0)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<desired, stored, rememberEnabled, attached, temporary>>
 
@@ -194,19 +214,23 @@ ObserveAutonomousSurrender(i) ==
        IF CanRearm(i) THEN rearmBudget[i] - 1 ELSE rearmBudget[i]
      )
   /\ authorityClaim' = FALSE
-  /\ UNCHANGED <<rate, desired, stored, rememberEnabled, attached, temporary>>
+  /\ UNCHANGED <<rate, desired, stored, rememberEnabled, attached, temporary,
+               announced>>
 
 (* A recognized site-specific hold is a local overlay, not USER_INTENT: it
-   may display a different rate while held but never claims desired/stored. *)
+   may display a different rate while held but never claims desired/stored.
+   It is a gesture-driven page write, so a reactive page never produces it. *)
 TemporaryOverrideStart(i) ==
   /\ attached[i]
+  /\ ~Reactive
   /\ desired # None
   /\ ~temporary[i]
   /\ rate' = Replace(rate, i, "fast")
   /\ temporary' = Replace(temporary, i, TRUE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<desired, stored, rememberEnabled, attached, mode, fightCount,
-               pending, pendingClass, pendingQuiet, warQuiet, rearmBudget>>
+               pending, pendingClass, pendingQuiet, warQuiet, rearmBudget,
+               announced>>
 
 (* The native release returns control to the underlying local phase. HOLDING
    restores the current shared desired speed; a suppressed/rearmable/no-opinion
@@ -222,7 +246,8 @@ TemporaryOverrideEnd(i) ==
   /\ temporary' = Replace(temporary, i, FALSE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<desired, stored, rememberEnabled, attached, mode, fightCount,
-               pending, pendingClass, pendingQuiet, warQuiet, rearmBudget>>
+               pending, pendingClass, pendingQuiet, warQuiet, rearmBudget,
+               announced>>
 
 (* INIT_NOISE is intentionally ignored. It may leave a temporary divergence
    for lifecycle to heal, so this finite safety model does not assert global
@@ -236,7 +261,7 @@ ObserveInitNoise(i) ==
   /\ pendingQuiet' = Replace(pendingQuiet, i, FALSE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<rate, desired, stored, rememberEnabled, attached, mode,
-               fightCount, warQuiet, rearmBudget, temporary>>
+               fightCount, warQuiet, rearmBudget, temporary, announced>>
 
 (* Autonomous confirmation, no authority, and already-local-suppressed or
    rearmable media are observation-only. *)
@@ -250,7 +275,7 @@ ObserveNoop(i) ==
   /\ pendingQuiet' = Replace(pendingQuiet, i, FALSE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<rate, desired, stored, rememberEnabled, attached, mode,
-               fightCount, warQuiet, rearmBudget, temporary>>
+               fightCount, warQuiet, rearmBudget, temporary, announced>>
 
 (* Any autonomous observation leaves shared authority untouched and can only
    advance one media's local record. This named action is checked below as a
@@ -281,6 +306,13 @@ Lifecycle(i) ==
                       /\ rearmBudget' = rearmBudget
                  ELSE /\ UNCHANGED <<rate, mode, fightCount, warQuiet, rearmBudget>>
   /\ temporary' = temporary
+  /\ announced' =
+       IF /\ ~temporary[i]
+          /\ desired # None
+          /\ mode[i] \in {"Holding", "Rearmable"}
+          /\ rate[i] # desired
+         THEN Observed(i, TRUE)
+         ELSE announced
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<desired, stored, rememberEnabled, attached, pending,
                pendingClass, pendingQuiet>>
@@ -292,7 +324,8 @@ FightWindowExpire(i) ==
   /\ warQuiet' = Replace(warQuiet, i, TRUE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<rate, desired, stored, rememberEnabled, attached, mode,
-               pending, pendingClass, pendingQuiet, rearmBudget, temporary>>
+               pending, pendingClass, pendingQuiet, rearmBudget, temporary,
+               announced>>
 
 (* Controller teardown releases all local state/timers. Shared desired and
    every other media record survive. Reattachment is out of scope here: a
@@ -308,6 +341,7 @@ Release(i) ==
   /\ warQuiet' = Replace(warQuiet, i, TRUE)
   /\ rearmBudget' = Replace(rearmBudget, i, 1)
   /\ temporary' = Replace(temporary, i, FALSE)
+  /\ announced' = Observed(i, FALSE)
   /\ authorityClaim' = FALSE
   /\ UNCHANGED <<rate, desired, stored, rememberEnabled>>
 
@@ -346,6 +380,15 @@ LocalSurrenderRetainsAuthority ==
 ReleasedMediaInert ==
   \A i \in Videos :
     ~attached[i] => /\ ~pending[i] /\ fightCount[i] = 0 /\ ~temporary[i]
+
+(* Announce-once: a page that writes only in answer to a VSC write it observed
+   gets one announced correction per fight. The second correction is silent,
+   leaves nothing to answer, and so ends the fight below any budget of three
+   or more: such a page can never make a media element stand down. Checked
+   in SpeedArbiterReactive.cfg. *)
+ReactivePageCannotForceSurrender ==
+  Reactive =>
+    \A i \in Videos : mode[i] \in {"NoOpinion", "Holding"} /\ fightCount[i] <= 2
 
 (* A new user/native authority epoch resets every per-media conflict budget.
    This is the eager equivalent of invalidating epoch-tagged records. The

@@ -305,6 +305,82 @@ export default async function runSpeedArbitrationE2ETests() {
       }
     });
 
+    await runTest('a page that vetoes on a later task is corrected silently', async () => {
+      const vetoPage = await browser.newPage();
+      try {
+        await vetoPage.goto(fixtureUrl, { waitUntil: 'domcontentloaded' });
+        await vetoPage.waitForFunction(
+          () => {
+            const a = document.querySelector('#videoA');
+            const b = document.querySelector('#videoB');
+            return a?.readyState >= 2 && b?.readyState >= 2 && !!a.vsc && !!b.vsc;
+          },
+          { timeout: 15000 }
+        );
+        await vetoPage.evaluate(() => {
+          // Models a worker-backed player (#1651): every observed rate above
+          // its cap is answered with the cap after the dispatch has ended, so
+          // no synchronous rewrite proof exists.
+          const video = document.querySelector('#videoA');
+          window.__vscAsyncVetoTrace = [];
+          window.__vscAsyncVetoListener = () => {
+            const observedRate = video.playbackRate;
+            window.__vscAsyncVetoTrace.push(observedRate);
+            if (observedRate > 2) {
+              setTimeout(() => {
+                video.playbackRate = 2;
+              }, 1);
+            }
+          };
+          video.addEventListener('ratechange', window.__vscAsyncVetoListener);
+          video.vsc.actionHandler.adjustSpeed(video, 3.0);
+        });
+
+        await vetoPage.waitForFunction(
+          () => {
+            const video = document.querySelector('#videoA');
+            const conflict = window.VSC_controller.eventManager.arbitration.conflicts.get(video);
+            return conflict?.fightCount === 2 && Math.abs(video.playbackRate - 3.0) < 0.001;
+          },
+          { timeout: 5000 }
+        );
+        await sleep(300);
+
+        const state = await vetoPage.evaluate(() => {
+          const video = document.querySelector('#videoA');
+          const controller = window.VSC_controller;
+          const arbitration = controller.eventManager.arbitration;
+          video.removeEventListener('ratechange', window.__vscAsyncVetoListener);
+          const result = {
+            rate: video.playbackRate,
+            otherRate: document.querySelector('#videoB').playbackRate,
+            lastSpeed: controller.config.settings.lastSpeed,
+            indicator: video.vsc.speedIndicator.textContent,
+            observedRates: window.__vscAsyncVetoTrace,
+            fightCount: arbitration.conflicts.get(video)?.fightCount,
+            mode: arbitration.conflicts.get(video)?.mode,
+          };
+          delete window.__vscAsyncVetoListener;
+          delete window.__vscAsyncVetoTrace;
+          return result;
+        });
+
+        assert.equal(state.rate, 3.0, 'VSC should hold the requested rate above the page cap');
+        assert.equal(state.otherRate, 1.0, 'The veto must not touch another media');
+        assert.equal(state.lastSpeed, 3.0, 'The page veto must not replace shared authority');
+        assert.equal(state.indicator, '3.00', 'The controller should show the retained rate');
+        assert.equal(
+          state.observedRates.join(','),
+          '3,3',
+          'The page should observe the user write and one announced correction only'
+        );
+        assert.equal(state.fightCount, 2, 'The veto should cost two corrections, not the budget');
+        assert.equal(state.mode, 'HOLDING', 'The media should remain locally enforcing');
+      } finally {
+        await vetoPage.close();
+      }
+    });
+
     await runTest('A can surrender locally while B still enforces shared authority', async () => {
       const state = await page.evaluate(() => {
         const a = document.querySelector('#videoA');
