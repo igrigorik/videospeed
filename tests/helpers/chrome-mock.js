@@ -19,6 +19,14 @@ const mockStorage = {
 // Track onChanged listeners so set() can fire them
 const onChangedListeners = [];
 
+// The setup file auto-initializes the extension for every test file, and that
+// load ends with a storage write (default key bindings). A file whose tests
+// finish first is torn down before the write's delayed callbacks fire; they
+// dereference `window`, which is gone, and vitest fails the run on the
+// uncaught ReferenceError. `chrome` outlives the jsdom globals, so it alone
+// is not a sufficient liveness check.
+const environmentAlive = () => !!globalThis.chrome && typeof window !== 'undefined';
+
 export const chromeMock = {
   storage: {
     sync: {
@@ -46,13 +54,16 @@ export const chromeMock = {
 
         // Fire onChanged listeners asynchronously (mirrors real chrome behavior)
         setTimeout(() => {
+          if (!environmentAlive()) {
+            return;
+          }
           for (const listener of onChangedListeners) {
             listener(changes, 'sync');
           }
         }, 5);
 
         setTimeout(() => {
-          if (globalThis.chrome && callback) {
+          if (environmentAlive() && callback) {
             callback();
           }
         }, 10);
