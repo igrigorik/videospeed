@@ -31,7 +31,12 @@ export default async function runSettingsInjectionE2ETests() {
     const { browser: chromeBrowser, page } = await launchChromeWithExtension();
     browser = chromeBrowser;
 
-    await page.goto('https://www.youtube.com/watch?v=gGCJOTvECVQ', { waitUntil: 'networkidle2' });
+    // A local fixture, not a live site: these tests need a page with a video
+    // and nothing site-specific. A live page can serve a bot check or a
+    // consent wall instead of the video, which fails the keyboard tests for
+    // reasons unrelated to settings. Site behavior belongs in youtube.e2e.js.
+    const fixtureUrl = `file://${process.cwd()}/tests/e2e/test-video.html`;
+    await page.goto(fixtureUrl, { waitUntil: 'domcontentloaded' });
     await sleep(3000);
 
     await page.waitForFunction(
