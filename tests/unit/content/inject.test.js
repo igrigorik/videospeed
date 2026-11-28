@@ -254,6 +254,10 @@ describe('Inject', () => {
   });
 
   describe('deep scan', () => {
+    // Outcomes are awaited, never slept for: the scan is reached through a
+    // chain of idle callbacks whose length depends on how long attaching a
+    // controller takes, so a fixed delay passes or fails with machine load.
+    // The pause is only for asserting that something did not happen.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     let saved;
 
@@ -289,10 +293,9 @@ describe('Inject', () => {
       extension.mutationObserver = { observeShadowRoot: vi.fn(), awaitDefinition: vi.fn() };
 
       extension.deferredMediaScan(document);
-      await settle();
 
+      await vi.waitFor(() => expect(scanDeep).toHaveBeenCalledTimes(1));
       expect(video.vsc).toBeDefined();
-      expect(scanDeep).toHaveBeenCalledTimes(1);
     });
 
     it('watches the roots it finds, awaits definitions, and attaches media at idle', async () => {
@@ -317,11 +320,10 @@ describe('Inject', () => {
       extension.mutationObserver = { observeShadowRoot, awaitDefinition };
 
       extension.requestDeepScan(document);
-      await settle();
 
+      await vi.waitFor(() => expect(video.vsc).toBeDefined());
       expect(observeShadowRoot).toHaveBeenCalledWith(shadowRoot);
       expect(awaitDefinition).toHaveBeenCalledWith(pending);
-      expect(video.vsc).toBeDefined();
     });
 
     it('folds requests that arrive during a walk into one follow-up walk', async () => {
@@ -336,8 +338,7 @@ describe('Inject', () => {
       extension.mutationObserver = { observeShadowRoot: vi.fn(), awaitDefinition: vi.fn() };
 
       extension.requestDeepScan(document);
-      await settle();
-      expect(scanDeep).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(scanDeep).toHaveBeenCalledTimes(1));
 
       // A burst of late definitions while the first walk is still running.
       extension.requestDeepScan(document);
@@ -346,13 +347,11 @@ describe('Inject', () => {
       expect(scanDeep).toHaveBeenCalledTimes(1);
 
       release();
-      await settle();
-      expect(scanDeep).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(scanDeep).toHaveBeenCalledTimes(2));
 
       release();
-      await settle();
+      await vi.waitFor(() => expect(extension.deepScanRunning).toBe(false));
       expect(scanDeep).toHaveBeenCalledTimes(2);
-      expect(extension.deepScanRunning).toBe(false);
     });
 
     it('does nothing once the extension has been torn down', async () => {
