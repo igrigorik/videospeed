@@ -53,6 +53,16 @@ function createComplexPlayerStructure() {
   return { player, video };
 }
 
+async function deepScanMedia(observer, root) {
+  const media = [];
+  await observer.scanDeep(root, {
+    onMedia: (element) => media.push(element),
+    onShadowRoot: () => {},
+    onCustomElement: () => {},
+  });
+  return media;
+}
+
 describe('Recursive Shadow DOM', () => {
   beforeEach(() => {
     installChromeMock();
@@ -170,7 +180,7 @@ describe('Recursive Shadow DOM', () => {
     testContainer.appendChild(host);
     document.body.appendChild(testContainer);
 
-    const results = observer.scanForMedia(testContainer);
+    const results = await deepScanMedia(observer, testContainer);
 
     expect(results.length).toBe(1);
     expect(results[0]).toBe(video);
@@ -197,7 +207,7 @@ describe('Recursive Shadow DOM', () => {
     testContainer.appendChild(player);
     document.body.appendChild(testContainer);
 
-    const results = observer.scanForMedia(testContainer);
+    const results = await deepScanMedia(observer, testContainer);
 
     expect(results.length).toBe(1);
     expect(results[0]).toBe(video);

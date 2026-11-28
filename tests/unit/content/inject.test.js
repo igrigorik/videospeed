@@ -253,6 +253,121 @@ describe('Inject', () => {
     expect(video.vsc.parent).toBe(fallbackParent);
   });
 
+  describe('deep scan', () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    let saved;
+
+    beforeEach(() => {
+      extension = window.VSC_controller;
+      saved = {
+        mediaObserver: extension.mediaObserver,
+        mutationObserver: extension.mutationObserver,
+        acceptingMedia: extension.acceptingMedia,
+      };
+      extension.acceptingMedia = true;
+      extension.deepScanRunning = false;
+      extension.deepScanRequested = false;
+      extension.discoveredMedia = [];
+    });
+
+    afterEach(async () => {
+      await settle();
+      Object.assign(extension, saved);
+      vi.restoreAllMocks();
+    });
+
+    it('always follows the light scan, even when it found media', async () => {
+      const video = createMockVideo({ readyState: 4 });
+      mockDOM.container.appendChild(video);
+      const scanDeep = vi.fn().mockResolvedValue(true);
+      extension.mediaObserver = {
+        scanForMediaLight: () => [video],
+        scanDeep,
+        isValidMediaElement: () => true,
+        shouldStartHidden: () => false,
+      };
+      extension.mutationObserver = { observeShadowRoot: vi.fn(), awaitDefinition: vi.fn() };
+
+      extension.deferredMediaScan(document);
+      await settle();
+
+      expect(video.vsc).toBeDefined();
+      expect(scanDeep).toHaveBeenCalledTimes(1);
+    });
+
+    it('watches the roots it finds, awaits definitions, and attaches media at idle', async () => {
+      const video = createMockVideo({ readyState: 4 });
+      mockDOM.container.appendChild(video);
+      const shadowRoot = document.createElement('div').attachShadow({ mode: 'open' });
+      const pending = document.createElement('x-not-defined');
+      const observeShadowRoot = vi.fn();
+      const awaitDefinition = vi.fn();
+      extension.mediaObserver = {
+        scanDeep: async (_document, report) => {
+          report.onShadowRoot(shadowRoot);
+          report.onCustomElement(pending);
+          report.onMedia(video);
+          // The scan only reads; insertion waits for an idle period.
+          expect(video.vsc).toBeUndefined();
+          return true;
+        },
+        isValidMediaElement: () => true,
+        shouldStartHidden: () => false,
+      };
+      extension.mutationObserver = { observeShadowRoot, awaitDefinition };
+
+      extension.requestDeepScan(document);
+      await settle();
+
+      expect(observeShadowRoot).toHaveBeenCalledWith(shadowRoot);
+      expect(awaitDefinition).toHaveBeenCalledWith(pending);
+      expect(video.vsc).toBeDefined();
+    });
+
+    it('folds requests that arrive during a walk into one follow-up walk', async () => {
+      let release;
+      const scanDeep = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(true);
+          })
+      );
+      extension.mediaObserver = { scanDeep };
+      extension.mutationObserver = { observeShadowRoot: vi.fn(), awaitDefinition: vi.fn() };
+
+      extension.requestDeepScan(document);
+      await settle();
+      expect(scanDeep).toHaveBeenCalledTimes(1);
+
+      // A burst of late definitions while the first walk is still running.
+      extension.requestDeepScan(document);
+      extension.requestDeepScan(document);
+      extension.requestDeepScan(document);
+      expect(scanDeep).toHaveBeenCalledTimes(1);
+
+      release();
+      await settle();
+      expect(scanDeep).toHaveBeenCalledTimes(2);
+
+      release();
+      await settle();
+      expect(scanDeep).toHaveBeenCalledTimes(2);
+      expect(extension.deepScanRunning).toBe(false);
+    });
+
+    it('does nothing once the extension has been torn down', async () => {
+      const scanDeep = vi.fn().mockResolvedValue(true);
+      extension.mediaObserver = { scanDeep };
+      extension.mutationObserver = { observeShadowRoot: vi.fn(), awaitDefinition: vi.fn() };
+      extension.acceptingMedia = false;
+
+      extension.requestDeepScan(document);
+      await settle();
+
+      expect(scanDeep).not.toHaveBeenCalled();
+    });
+  });
+
   it('teardown cancels DOM work queued before initialization completes', () => {
     extension = window.VSC_controller;
     const originalRequestIdleCallback = globalThis.requestIdleCallback;

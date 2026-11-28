@@ -243,10 +243,117 @@ describe('MutationObserver', () => {
       observer.stop();
 
       expect(disconnectSpy).toHaveBeenCalledTimes(1);
-      expect(observer.shadowObservers.size).toBe(0);
+      expect(observer.shadowObserver).toBe(null);
     } finally {
       disconnectSpy.mockRestore();
     }
   });
 
+  it('watches every shadow root through one shared observer, once each', () => {
+    const observer = new window.VSC.VideoMutationObserver(
+      { settings: {} },
+      () => {},
+      () => {}
+    );
+    const rootA = document.createElement('div').attachShadow({ mode: 'open' });
+    const rootB = document.createElement('div').attachShadow({ mode: 'open' });
+    const observeSpy = vi.spyOn(MutationObserver.prototype, 'observe');
+
+    try {
+      observer.observeShadowRoot(rootA);
+      observer.observeShadowRoot(rootB);
+      observer.observeShadowRoot(rootA);
+
+      expect(observeSpy).toHaveBeenCalledTimes(2);
+      expect(observeSpy.mock.contexts[0]).toBe(observeSpy.mock.contexts[1]);
+    } finally {
+      observeSpy.mockRestore();
+      observer.stop();
+    }
+  });
+
+  describe('custom elements without a definition', () => {
+    let tagCounter = 0;
+    const uniqueTag = () => `vsctest-late-${Date.now()}-${(tagCounter += 1)}`;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    function createObserver(onDefinition) {
+      return new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        () => {},
+        () => {},
+        null,
+        onDefinition
+      );
+    }
+
+    it('reports once when a name seen on several elements is defined', async () => {
+      const onDefinition = vi.fn();
+      const observer = createObserver(onDefinition);
+      const tag = uniqueTag();
+      document.body.append(document.createElement(tag), document.createElement(tag));
+
+      try {
+        // The mutation walk is one of the two places undefined elements are met.
+        observer.processChildListMutation({
+          type: 'childList',
+          addedNodes: [...document.querySelectorAll(tag)],
+          removedNodes: [],
+          target: document.body,
+        });
+        await settle();
+        expect(onDefinition).not.toHaveBeenCalled();
+
+        customElements.define(tag, class extends HTMLElement {});
+        await settle();
+
+        expect(onDefinition).toHaveBeenCalledTimes(1);
+      } finally {
+        document.querySelectorAll(tag).forEach((element) => element.remove());
+      }
+    });
+
+    it('ignores defined elements, ordinary tags and its own controller host', () => {
+      const observer = createObserver(() => {});
+      const whenDefined = vi.spyOn(customElements, 'whenDefined');
+      const defined = uniqueTag();
+      customElements.define(defined, class extends HTMLElement {});
+
+      try {
+        observer.awaitDefinition(document.createElement(defined));
+        observer.awaitDefinition(document.createElement('div'));
+        observer.awaitDefinition(document.createElement('vsc-controller'));
+
+        expect(whenDefined).not.toHaveBeenCalled();
+        expect(observer.awaitedDefinitions.size).toBe(0);
+      } finally {
+        whenDefined.mockRestore();
+      }
+    });
+
+    it('holds names, not elements, and stays quiet after stop()', async () => {
+      const onDefinition = vi.fn();
+      const observer = createObserver(onDefinition);
+      const tag = uniqueTag();
+
+      observer.awaitDefinition(document.createElement(tag));
+      expect([...observer.awaitedDefinitions]).toEqual([tag]);
+
+      observer.stop();
+      customElements.define(tag, class extends HTMLElement {});
+      await settle();
+
+      expect(onDefinition).not.toHaveBeenCalled();
+    });
+
+    it('tolerates hyphenated names that can never be custom elements', async () => {
+      const onDefinition = vi.fn();
+      const observer = createObserver(onDefinition);
+
+      observer.awaitDefinition(document.createElement('font-face'));
+      await settle();
+
+      expect(onDefinition).not.toHaveBeenCalled();
+    });
+  });
 });

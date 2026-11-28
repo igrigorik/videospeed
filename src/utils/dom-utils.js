@@ -107,6 +107,49 @@ window.VSC.DomUtils.initializeWhenReady = function (document, callback) {
 };
 
 /**
+ * Run read-only work below the page's own tasks.
+ *
+ * A background-priority task only gets a turn when the page has no
+ * user-visible work queued, and a `scheduler.yield()` inside it inherits
+ * that priority. Plain `scheduler.yield()` would instead resume ahead of the
+ * page's queued timers and tasks, which is the wrong manners for an
+ * extension. Falls back to an idle callback where the scheduler is missing.
+ * @param {Function} task - Sync or async work to run
+ * @returns {Promise} Settles with the task
+ */
+window.VSC.DomUtils.runInBackground = function (task) {
+  const scheduler = globalThis.scheduler;
+  if (typeof scheduler?.postTask === 'function') {
+    return scheduler.postTask(task, { priority: 'background' });
+  }
+  return new Promise((resolve, reject) => {
+    const run = () => Promise.resolve().then(task).then(resolve, reject);
+    if (window.requestIdleCallback) {
+      requestIdleCallback(run);
+    } else {
+      setTimeout(run, 0);
+    }
+  });
+};
+
+/**
+ * Give the page a turn from inside runInBackground() work, then resume.
+ * `scheduler.yield()` is newer than our minimum Chrome; queuing an empty
+ * background task and resuming behind it has the same effect.
+ * @returns {Promise<void>}
+ */
+window.VSC.DomUtils.yieldToPage = function () {
+  const scheduler = globalThis.scheduler;
+  if (typeof scheduler?.yield === 'function') {
+    return scheduler.yield();
+  }
+  if (typeof scheduler?.postTask === 'function') {
+    return scheduler.postTask(() => {}, { priority: 'background' });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/**
  * Check if element or its children are video/audio elements
  * Recursively searches through nested shadow DOM structures
  * @param {Element} node - Node to check
