@@ -26,6 +26,14 @@ class VideoMutationObserver {
     // most hyphenated tags on framework pages are never defined, and holding
     // their elements would pin detached DOM for the life of the page.
     this.awaitedDefinitions = new Set();
+    // Bumped by stop(). A MutationObserver hands each batch to an idle
+    // callback, and disconnect() cannot recall a batch already delivered.
+    // Each callback captures the generation it was queued in and drops the
+    // batch if stop() has run since; otherwise a stale batch holding a
+    // shadow host re-creates shadowObserver after teardown (#1664). A
+    // counter rather than a flag so a stop() then start() on the same
+    // instance still drops batches from the earlier run.
+    this.generation = 0;
   }
 
   /**
@@ -37,9 +45,7 @@ class VideoMutationObserver {
       // Process mutations when the browser is genuinely idle — no forced timeout.
       // Sites do async post-load init that's sensitive to DOM insertions; a
       // forced timeout can fire during that window.
-      requestIdleCallback(() => {
-        this.processMutations(mutations);
-      });
+      this.processWhenIdle(mutations);
     });
 
     const observerOptions = {
@@ -50,6 +56,22 @@ class VideoMutationObserver {
 
     this.observer.observe(document, observerOptions);
     window.VSC.logger.debug('Video mutation observer started');
+  }
+
+  /**
+   * Queue a delivered batch for idle processing, unless stop() runs first.
+   * @param {Array<MutationRecord>} mutations - Mutation records
+   * @param {IdleRequestOptions} [options] - requestIdleCallback options
+   * @private
+   */
+  processWhenIdle(mutations, options) {
+    const generation = this.generation;
+    requestIdleCallback(() => {
+      if (generation !== this.generation) {
+        return;
+      }
+      this.processMutations(mutations);
+    }, options);
   }
 
   /**
@@ -268,12 +290,7 @@ class VideoMutationObserver {
 
     if (!this.shadowObserver) {
       this.shadowObserver = new MutationObserver((mutations) => {
-        requestIdleCallback(
-          () => {
-            this.processMutations(mutations);
-          },
-          { timeout: 500 }
-        );
+        this.processWhenIdle(mutations, { timeout: 500 });
       });
     }
 
@@ -329,6 +346,8 @@ class VideoMutationObserver {
    * Stop observing and clean up
    */
   stop() {
+    this.generation++;
+
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
