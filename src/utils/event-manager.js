@@ -100,7 +100,7 @@ class EventManager {
     this.arbitration.classifier.observeInput(event);
 
     // Ignore keydown event if typing in an input box
-    if (this.isTypingContext(event.target)) {
+    if (this.isTypingContext(this.keyOrigin(event))) {
       return false;
     }
 
@@ -217,8 +217,25 @@ class EventManager {
   }
 
   /**
+   * The element a key event came from. This listener sits on the document,
+   * where `event.target` has been retargeted to the outermost shadow host: a
+   * text box inside a shadow root shows up as a plain element, and a shortcut
+   * would fire while the user types (#1614). `composedPath()` starts at the
+   * real origin for open shadow roots. Inside a closed root the browser hides
+   * the origin from everything outside it, so the host is all there is to
+   * test and typing there cannot be recognised.
+   * @param {KeyboardEvent} event
+   * @returns {EventTarget} The innermost target the page can see
+   * @private
+   */
+  keyOrigin(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    return path[0] || event.target;
+  }
+
+  /**
    * Check if user is typing in an input context
-   * @param {Element} target - Event target
+   * @param {Element} target - Where the key event came from (see keyOrigin)
    * @returns {boolean} True if typing context
    * @private
    */
