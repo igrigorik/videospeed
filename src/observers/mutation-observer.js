@@ -15,6 +15,13 @@ class VideoMutationObserver {
     // walk cheaply: a late custom element definition, a replaced <html>.
     this.onRescanNeeded = onRescanNeeded;
     this.observer = null;
+    // Set by stop(). Disconnecting an observer does not recall a batch it
+    // already delivered: that batch is sitting in an idle callback and runs
+    // later. Everything that could watch or subscribe checks this first, so
+    // a stale batch cannot bring observation back (#1664). An instance is
+    // never restarted (re-enabling takes effect on reload), so a flag is
+    // enough and no generation counter is needed.
+    this.stopped = false;
 
     // Discovery contract (docs/media-discovery.md): every open shadow root is
     // watched from the moment it is known. One observer serves all of them;
@@ -58,6 +65,10 @@ class VideoMutationObserver {
    * @private
    */
   processMutations(mutations) {
+    if (this.stopped) {
+      return;
+    }
+
     mutations.forEach((mutation) => {
       switch (mutation.type) {
         case 'childList':
@@ -262,7 +273,7 @@ class VideoMutationObserver {
    * @param {ShadowRoot} shadowRoot - Shadow root to observe
    */
   observeShadowRoot(shadowRoot) {
-    if (this.watchedShadowRoots.has(shadowRoot)) {
+    if (this.stopped || this.watchedShadowRoots.has(shadowRoot)) {
       return;
     }
 
@@ -296,7 +307,7 @@ class VideoMutationObserver {
    */
   awaitDefinition(element) {
     const name = element.localName;
-    if (!name || !name.includes('-') || this.awaitedDefinitions.has(name)) {
+    if (this.stopped || !name || !name.includes('-') || this.awaitedDefinitions.has(name)) {
       return;
     }
     // Our own controller host is hyphenated but never registered.
@@ -326,9 +337,12 @@ class VideoMutationObserver {
   }
 
   /**
-   * Stop observing and clean up
+   * Stop observing and clean up. Final: nothing is watched, subscribed to or
+   * processed afterwards, including batches delivered before this call.
    */
   stop() {
+    this.stopped = true;
+
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
