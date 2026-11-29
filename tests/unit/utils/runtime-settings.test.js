@@ -290,6 +290,56 @@ describe('resolveRuntimeSettings', () => {
     });
   });
 
+  describe('whether VSC runs in an embedded document', () => {
+    // A player at PAGE, embedded in a page on host.example (#1634).
+    const HOST = 'https://host.example';
+    const embedded = (siteRules, ancestors = [HOST]) =>
+      resolveRuntimeSettings({ siteRules }, PAGE, ancestors);
+
+    it('is off when the embedding site is disabled', () => {
+      expect(embedded([rule('host.example', { enabled: false })])).toBeNull();
+    });
+
+    it('is off when any site up the chain is disabled, not only the top one', () => {
+      const siteRules = [rule('middle.example', { enabled: false })];
+
+      expect(embedded(siteRules, ['https://middle.example', HOST])).toBeNull();
+    });
+
+    it('stays off even when a rule sets a speed for the player itself', () => {
+      const siteRules = [
+        rule('video.example', { speed: 2 }),
+        rule('host.example', { enabled: false }),
+      ];
+
+      expect(embedded(siteRules)).toBeNull();
+    });
+
+    it("uses each embedding site's own first match, as for the document itself", () => {
+      const siteRules = [rule('host.example'), rule('host.example', { enabled: false })];
+
+      expect(embedded(siteRules)).not.toBeNull();
+    });
+
+    it("does not inherit the embedding site's speed", () => {
+      expect(embedded([rule('host.example', { speed: 2 })]).initialSpeed).toBeNull();
+    });
+
+    it('cannot match a rule that needs a path: embedding pages are known by origin', () => {
+      expect(embedded([rule('host.example/watch', { enabled: false })])).not.toBeNull();
+    });
+
+    it('applies the default disabled sites to what they embed', () => {
+      expect(resolveRuntimeSettings({}, PAGE, ['https://teams.microsoft.com'])).toBeNull();
+    });
+
+    it('is unaffected by an opaque or unrelated embedding origin', () => {
+      const siteRules = [rule('host.example', { enabled: false })];
+
+      expect(embedded(siteRules, ['null', 'https://other.example'])).not.toBeNull();
+    });
+  });
+
   describe('the initial speed', () => {
     const initialSpeed = (stored) => resolveRuntimeSettings(stored, PAGE).initialSpeed;
 

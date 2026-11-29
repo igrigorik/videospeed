@@ -1,4 +1,33 @@
+import { readFileSync } from 'fs';
+import { createServer } from 'http';
 import { launchChromeWithExtension, sleep } from './e2e-utils.js';
+
+/**
+ * Serve a host page that embeds a player from another origin. The same server
+ * answers on both names, and `localhost` and `127.0.0.1` are different
+ * origins, which is all a cross-origin embed needs.
+ */
+async function startEmbedServer() {
+  const audio = readFileSync(`${process.cwd()}/tests/e2e/fixtures/test.wav`);
+  const media = '<video controls width="320" height="120" src="/test.wav"></video>';
+  const server = createServer((request, response) => {
+    if (request.url === '/test.wav') {
+      response.setHeader('content-type', 'audio/wav');
+      response.end(audio);
+      return;
+    }
+    response.setHeader('content-type', 'text/html');
+    const { port } = server.address();
+    response.end(
+      request.url === '/player'
+        ? `<!doctype html><title>player</title>${media}`
+        : `<!doctype html><title>host</title>${media}
+           <iframe src="http://127.0.0.1:${port}/player" width="400" height="200"></iframe>`
+    );
+  });
+  await new Promise((resolve) => server.listen(0, resolve));
+  return { server, hostUrl: `http://localhost:${server.address().port}/` };
+}
 
 export default async function runLifecycleE2ETests() {
   console.log('🔒 Running Lifecycle E2E Tests...');
@@ -112,6 +141,49 @@ export default async function runLifecycleE2ETests() {
         throw new Error(`VSC did not initialize after reload: ${JSON.stringify(afterReload)}`);
       }
     });
+
+    await runTest(
+      'A disabled site rule reaches a player embedded from another origin',
+      async () => {
+        const { server, hostUrl } = await startEmbedServer();
+        // Whether VSC attached to the media in the host page and in the player frame.
+        const controllers = async () => {
+          // Chrome does not load media in a background tab, and a controller
+          // waits for loaded media; the options page opened last has focus.
+          await page.bringToFront();
+          await page.goto(hostUrl, { waitUntil: 'domcontentloaded' });
+          await sleep(4000);
+          const [host, player] = await Promise.all(
+            page
+              .frames()
+              .map((frame) => frame.evaluate(() => !!document.querySelector('video')?.vsc))
+          );
+          return { host, player };
+        };
+
+        try {
+          await setStorage({ enabled: true, siteRules: [] });
+          const withoutRule = await controllers();
+          if (!withoutRule.host || !withoutRule.player) {
+            throw new Error(`Expected both active without a rule: ${JSON.stringify(withoutRule)}`);
+          }
+
+          // The rule names the host only; the player's own URL does not match it.
+          await setStorage({
+            enabled: true,
+            siteRules: [{ pattern: 'localhost', enabled: false, speed: null }],
+          });
+          const withRule = await controllers();
+          if (withRule.host || withRule.player) {
+            throw new Error(
+              `Expected both inactive on a disabled site: ${JSON.stringify(withRule)}`
+            );
+          }
+        } finally {
+          server.close();
+        }
+      }
+    );
   } catch (error) {
     console.log(`   💥 Test setup failed: ${error.message}`);
     failed++;
