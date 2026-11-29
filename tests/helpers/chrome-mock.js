@@ -19,20 +19,27 @@ const mockStorage = {
 // Track onChanged listeners so set() can fire them
 const onChangedListeners = [];
 
-// The setup file auto-initializes the extension for every test file, and that
-// load ends with a storage write (default key bindings). A file whose tests
-// finish first is torn down before the write's delayed callbacks fire; they
+// The setup file auto-initializes the extension for every test file: a
+// storage read, then a write of the default key bindings. A file whose tests
+// finish first is torn down before those delayed callbacks fire; they
 // dereference `window`, which is gone, and vitest fails the run on the
 // uncaught ReferenceError. `chrome` outlives the jsdom globals, so it alone
-// is not a sufficient liveness check.
+// is not a sufficient liveness check. Every delayed callback in this mock
+// goes through `later`, so none can outlive its test file.
 const environmentAlive = () => !!globalThis.chrome && typeof window !== 'undefined';
+const later = (callback, delay = 10) =>
+  setTimeout(() => {
+    if (environmentAlive()) {
+      callback();
+    }
+  }, delay);
 
 export const chromeMock = {
   storage: {
     sync: {
       get: (keys, callback) => {
         // Simulate async behavior
-        setTimeout(() => {
+        later(() => {
           const result =
             typeof keys === 'object' && keys !== null
               ? Object.keys(keys).reduce((acc, key) => {
@@ -41,7 +48,7 @@ export const chromeMock = {
                 }, {})
               : { ...mockStorage };
           callback(result);
-        }, 10);
+        });
       },
       set: (items, callback) => {
         // Build changes object BEFORE mutating storage (mirrors real chrome behavior)
@@ -53,29 +60,22 @@ export const chromeMock = {
         Object.assign(mockStorage, items);
 
         // Fire onChanged listeners asynchronously (mirrors real chrome behavior)
-        setTimeout(() => {
-          if (!environmentAlive()) {
-            return;
-          }
+        later(() => {
           for (const listener of onChangedListeners) {
             listener(changes, 'sync');
           }
         }, 5);
 
-        setTimeout(() => {
-          if (environmentAlive() && callback) {
-            callback();
-          }
-        }, 10);
+        later(() => callback && callback());
       },
       remove: (keys, callback) => {
         const keysArray = Array.isArray(keys) ? keys : [keys];
         keysArray.forEach((key) => delete mockStorage[key]);
-        setTimeout(() => callback && callback(), 10);
+        later(() => callback && callback());
       },
       clear: (callback) => {
         Object.keys(mockStorage).forEach((key) => delete mockStorage[key]);
-        setTimeout(() => callback && callback(), 10);
+        later(() => callback && callback());
       },
     },
     onChanged: {
@@ -111,12 +111,12 @@ export const chromeMock = {
       ]);
     },
     sendMessage: (tabId, message, callback) => {
-      setTimeout(() => callback && callback({}), 10);
+      later(() => callback && callback({}));
     },
   },
   action: {
     setIcon: (details, callback) => {
-      setTimeout(() => callback && callback(), 10);
+      later(() => callback && callback());
     },
   },
 };
