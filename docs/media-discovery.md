@@ -6,13 +6,16 @@ How VSC finds the `<video>` and `<audio>` elements it attaches controllers to. C
 
 **Every open shadow root is watched from the moment it is known.** Discovery never waits for a guessed amount of time; each way media can appear has an event that reports it.
 
-| How media appears                                           | Signal                                                                                                   |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| In the light DOM at startup                                 | Light scan: one `querySelectorAll`, so an ordinary page gets its controller first                        |
-| Inside open shadow roots at startup                         | Deep scan, which always follows the light scan and starts watching every root it walks                   |
-| Added to the light DOM later                                | Document `MutationObserver`; its walk of each added subtree also watches the shadow roots it meets       |
-| Added later inside a watched shadow root                    | The shared shadow-root `MutationObserver`                                                                |
-| A custom element is defined after it is already on the page | `customElements.whenDefined(name)`, then a deep scan: an upgrade attaches shadow roots without mutations |
+| How media appears                                           | Signal                                                                                                                                                                 |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| In the light DOM at startup                                 | Light scan: one `querySelectorAll`, so an ordinary page gets its controller first                                                                                      |
+| Inside open shadow roots at startup                         | Deep scan, which always follows the light scan and starts watching every root it walks                                                                                 |
+| Added to the light DOM later                                | Document `MutationObserver`; its walk of each added subtree also watches the shadow roots it meets                                                                     |
+| Added later inside a watched shadow root                    | The shared shadow-root `MutationObserver`                                                                                                                              |
+| A custom element is defined after it is already on the page | `customElements.whenDefined(name)`, then a deep scan: an upgrade attaches shadow roots without mutations                                                               |
+| The page replaces its whole `<html>` element                | The document `MutationObserver` sees the new root, then a deep scan: the replacement arrives fully built in one record, so no later mutation reports what is inside it |
+
+React 18 replaces `<html>` this way when hydrating a whole document fails, and a controller VSC inserted before hydration is itself enough to cause that failure. The new root is handed to the deep scan rather than walked inline because it is the entire page.
 
 A deep scan is idempotent. Media that already has a controller is skipped and watching a root twice is a no-op, so it can be repeated whenever a signal says shadow roots may have appeared. Requests that arrive during a walk are folded into one follow-up walk.
 
@@ -37,10 +40,10 @@ A deep scan is idempotent. Media that already has a controller is skipped and wa
 
 ## Verification map
 
-| Layer                 | What it checks                                                                                     | Command                                                         |
-| --------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
-| Watching, definitions | One shared shadow observer; `whenDefined` subscriptions by name; quiet after `stop()`              | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
-| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                | `npx vitest run tests/unit/content/inject.test.js`              |
-| Scheduling            | Background priority, yield fallbacks                                                               | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
-| Browser E2E           | The shadow-DOM rows of the table above in real Chrome, plus the late-`attachShadow` limit          | `npm run build && node tests/e2e/run-e2e.js discovery`          |
+| Layer                 | What it checks                                                                                                       | Command                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices                   | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
+| Watching, definitions | One shared shadow observer; `whenDefined` subscriptions by name; rescan on a replaced `<html>`; quiet after `stop()` | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
+| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                                  | `npx vitest run tests/unit/content/inject.test.js`              |
+| Scheduling            | Background priority, yield fallbacks                                                                                 | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
+| Browser E2E           | The shadow-DOM and replaced-`<html>` rows of the table above in real Chrome, plus the late-`attachShadow` limit      | `npm run build && node tests/e2e/run-e2e.js discovery`          |
