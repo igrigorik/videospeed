@@ -226,6 +226,27 @@ describe('content-bridge', () => {
       expect((await handshake()).detail).toEqual({ abort: true });
     });
 
+    it('aborts in a player embedded in a disabled site', async () => {
+      // The frame's own URL matches no rule; the page around it does (#1634).
+      const frame = new URL('https://player.example/embed/1');
+      vi.stubGlobal('location', {
+        href: frame.href,
+        protocol: frame.protocol,
+        ancestorOrigins: ['https://host.example'],
+      });
+      store({ siteRules: [{ pattern: 'host.example', enabled: false, speed: null }] });
+
+      expect((await handshake()).detail).toEqual({ abort: true });
+    });
+
+    it('runs in a top-level document, which has no embedding sites', async () => {
+      const top = new URL('https://player.example/watch');
+      vi.stubGlobal('location', { href: top.href, protocol: top.protocol, ancestorOrigins: [] });
+      store({ siteRules: [{ pattern: 'host.example', enabled: false, speed: null }] });
+
+      expect((await handshake()).detail.settings).toBeDefined();
+    });
+
     it('ignores the legacy blacklist once site rules are saved', async () => {
       // The blacklist key stays in storage for older synced versions, but a
       // site removed from the rules must not remain blocked by it.

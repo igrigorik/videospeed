@@ -14,12 +14,21 @@ Private means site rules, the legacy blacklist, `enabled`, a remembered speed th
 
 ## The handshake
 
-The page script fires `VSC_REQUEST_SETTINGS` and the bridge answers `VSC_SETTINGS_READY` once. The request carries nothing the bridge trusts: policy is resolved against the frame's own `location.href`.
+The page script fires `VSC_REQUEST_SETTINGS` and the bridge answers `VSC_SETTINGS_READY` once. The request carries nothing the bridge trusts: policy is resolved against the frame's own `location.href` and `location.ancestorOrigins`, read in the bridge's world, where the page cannot alter them.
 
-- **VSC is off for the document:** the detail is exactly `{ abort: true }`. That covers a disabled extension, a first matching site rule that is disabled, an inherited `about:` frame, and a failed startup read. A document that saw the extension disabled at any point stays off until it reloads.
+- **VSC is off for the document:** the detail is exactly `{ abort: true }`. That covers a disabled extension, a first matching site rule that is disabled, an embedding site that is disabled, an inherited `about:` frame, and a failed startup read. A document that saw the extension disabled at any point stays off until it reloads.
 - **VSC is on:** the detail is `{ settings }`, holding exactly `initialSpeed` and the nine runtime preferences: `rememberSpeed`, `exclusiveKeys`, `audioBoolean`, `startHidden`, `controllerOpacity`, `controllerButtonSize`, `customCSS`, `keyBindings`, `logLevel`.
 
 The bridge keeps one copy of sync storage: the startup read with every later change applied, including changes that outrun the read. It resolves the answer once, from the latest state, when the request arrives. Rule edits after that take effect on the next load.
+
+### Embedded frames
+
+A disabled site is off for everything embedded in it. A player in a frame has its own URL, so a rule for the page around it would otherwise never match (#1634: `looptube.io` disabled, YouTube's embed still on). The bridge puts each embedding origin to the rules as well, and a disabled first match for any of them aborts.
+
+- **Only "off" travels inward.** An embedding site's speed is not inherited, and a rule that sets a speed for the frame's own site does not switch it back on. A rule with Disable unchecked says what speed to use where VSC runs; it is not an instruction to run.
+- **Embedding pages are known by origin, not URL.** A rule that needs a path cannot match one.
+- **Each address is matched on its own.** Within one address the first matching rule wins, so an earlier rule can shield it from a later disabled one. That ordering does not reach across frames: a disabled embedding site is off regardless of where the frame's own rule sits.
+- **No new signal reaches the page.** The abort has the same shape as every other reason VSC is off.
 
 ### Initial speed
 

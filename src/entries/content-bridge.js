@@ -92,9 +92,12 @@ function init() {
         await storageRead;
 
         // Resolved once, from the latest state. Site-rule edits after this
-        // point take effect on the next load.
+        // point take effect on the next load. Both addresses come from this
+        // world's own Location, which the page cannot alter.
         const settings =
-          stored && !disabledForDocument ? resolveRuntimeSettings(stored, location.href) : null;
+          stored && !disabledForDocument
+            ? resolveRuntimeSettings(stored, location.href, [...(location.ancestorOrigins ?? [])])
+            : null;
         if (!settings) {
           dispatchAbort();
           return;
