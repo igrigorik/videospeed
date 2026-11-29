@@ -32,6 +32,10 @@ A deep scan is idempotent. Media that already has a controller is skipped and wa
 - Watched roots are tracked in a `WeakSet` behind one shared observer; a removed root is not kept alive.
 - A same-origin frame is walked from its parent only when no VSC instance runs inside it. The content script runs in every frame it can reach, and that instance owns its own media.
 
+## Teardown
+
+After `VideoMutationObserver.stop()` nothing is watched, subscribed to or processed. That includes a batch an observer delivered before the stop and that is still waiting for an idle period: it is dropped when it runs. Disconnecting an observer does not recall such a batch, so the stop is recorded and checked wherever watching could resume.
+
 ## Known limits
 
 - **Closed shadow roots** are invisible to page scripts and to VSC.
@@ -40,10 +44,10 @@ A deep scan is idempotent. Media that already has a controller is skipped and wa
 
 ## Verification map
 
-| Layer                 | What it checks                                                                                                       | Command                                                         |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices                   | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
-| Watching, definitions | One shared shadow observer; `whenDefined` subscriptions by name; rescan on a replaced `<html>`; quiet after `stop()` | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
-| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                                  | `npx vitest run tests/unit/content/inject.test.js`              |
-| Scheduling            | Background priority, yield fallbacks                                                                                 | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
-| Browser E2E           | The shadow-DOM and replaced-`<html>` rows of the table above in real Chrome, plus the late-`attachShadow` limit      | `npm run build && node tests/e2e/run-e2e.js discovery`          |
+| Layer                 | What it checks                                                                                                                              | Command                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices                                          | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
+| Watching, definitions | One shared shadow observer; `whenDefined` subscriptions by name; rescan on a replaced `<html>`; nothing watched or processed after `stop()` | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
+| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                                                         | `npx vitest run tests/unit/content/inject.test.js`              |
+| Scheduling            | Background priority, yield fallbacks                                                                                                        | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
+| Browser E2E           | The shadow-DOM and replaced-`<html>` rows of the table above in real Chrome, plus the late-`attachShadow` limit                             | `npm run build && node tests/e2e/run-e2e.js discovery`          |

@@ -249,6 +249,107 @@ describe('MutationObserver', () => {
     }
   });
 
+  describe('after stop()', () => {
+    // An observer hands each batch to requestIdleCallback. Holding those
+    // callbacks reproduces the window in which stop() can land between a
+    // batch being delivered and being processed (#1664).
+    function holdIdleCallbacks() {
+      const queued = [];
+      vi.stubGlobal('requestIdleCallback', (callback) => queued.push(callback));
+      return {
+        queued,
+        drain: () => queued.splice(0).forEach((callback) => callback()),
+      };
+    }
+
+    const delivered = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('drops a document batch that was delivered before it and processed after', async () => {
+      const onVideoFound = vi.fn();
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        () => {}
+      );
+      const idle = holdIdleCallbacks();
+      const host = document.createElement('div');
+      host.attachShadow({ mode: 'open' }).appendChild(document.createElement('video'));
+      const observe = vi.spyOn(MutationObserver.prototype, 'observe');
+
+      try {
+        observer.start(document);
+        document.body.appendChild(host);
+        await delivered();
+        expect(idle.queued).toHaveLength(1);
+
+        observer.stop();
+        const registrationsAtStop = observe.mock.calls.length;
+        idle.drain();
+
+        expect(observer.shadowObserver).toBe(null);
+        expect(observer.watchedShadowRoots.has(host.shadowRoot)).toBe(false);
+        expect(observe.mock.calls.length).toBe(registrationsAtStop);
+        expect(onVideoFound).not.toHaveBeenCalled();
+      } finally {
+        observe.mockRestore();
+        host.remove();
+      }
+    });
+
+    it('drops a shadow-root batch the same way', async () => {
+      const onVideoFound = vi.fn();
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        () => {}
+      );
+      const idle = holdIdleCallbacks();
+      const host = document.createElement('div');
+      const shadowRoot = host.attachShadow({ mode: 'open' });
+      document.body.appendChild(host);
+
+      try {
+        observer.observeShadowRoot(shadowRoot);
+        shadowRoot.appendChild(document.createElement('video'));
+        await delivered();
+        expect(idle.queued).toHaveLength(1);
+
+        observer.stop();
+        idle.drain();
+
+        expect(onVideoFound).not.toHaveBeenCalled();
+        expect(observer.shadowObserver).toBe(null);
+      } finally {
+        host.remove();
+      }
+    });
+
+    it('refuses to watch a shadow root or await a definition when asked directly', () => {
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        () => {},
+        () => {}
+      );
+      const whenDefined = vi.spyOn(customElements, 'whenDefined');
+
+      try {
+        observer.stop();
+        observer.observeShadowRoot(document.createElement('div').attachShadow({ mode: 'open' }));
+        observer.awaitDefinition(document.createElement('vsctest-after-stop'));
+
+        expect(observer.shadowObserver).toBe(null);
+        expect(observer.awaitedDefinitions.size).toBe(0);
+        expect(whenDefined).not.toHaveBeenCalled();
+      } finally {
+        whenDefined.mockRestore();
+      }
+    });
+  });
+
   it('watches every shadow root through one shared observer, once each', () => {
     const observer = new window.VSC.VideoMutationObserver(
       { settings: {} },
