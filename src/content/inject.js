@@ -150,8 +150,9 @@ class VideoSpeedExtension {
    * Walk the document and its open shadow roots: attach to media found
    * there, start watching every root, and subscribe to the definition of
    * custom elements that have none yet. Runs at startup and again whenever
-   * such a definition arrives, since an upgrade attaches shadow roots without
-   * any DOM mutation to observe.
+   * the mutation observer asks: when such a definition arrives, since an
+   * upgrade attaches shadow roots without any DOM mutation to observe, and
+   * when the page replaces its whole <html> element.
    *
    * A request that arrives while a walk is running is folded into one
    * follow-up walk, so a burst of definitions costs at most two walks.

@@ -5,12 +5,15 @@
 window.VSC = window.VSC || {};
 
 class VideoMutationObserver {
-  constructor(config, onVideoFound, onVideoRemoved, mediaObserver, onDefinition = () => {}) {
+  constructor(config, onVideoFound, onVideoRemoved, mediaObserver, onRescanNeeded = () => {}) {
     this.config = config;
     this.onVideoFound = onVideoFound;
     this.onVideoRemoved = onVideoRemoved;
     this.mediaObserver = mediaObserver;
-    this.onDefinition = onDefinition;
+    // Asks the owner for a deep scan (docs/media-discovery.md) when shadow
+    // roots or media may have appeared without a mutation this class can
+    // walk cheaply: a late custom element definition, a replaced <html>.
+    this.onRescanNeeded = onRescanNeeded;
     this.observer = null;
 
     // Discovery contract (docs/media-discovery.md): every open shadow root is
@@ -81,9 +84,14 @@ class VideoMutationObserver {
       }
 
       if (node === document.documentElement) {
-        // Document was replaced (e.g., watch.sling.com uses document.write)
-        window.VSC.logger.debug('Document was replaced, reinitializing');
-        this.onDocumentReplaced();
+        // The page swapped in a new <html>. React 18 does this when
+        // hydrating a whole document fails, and the replacement arrives
+        // fully built in this one record, so no later mutation will report
+        // what is inside it. Everything in it is new, which is the deep
+        // scan's job: walking it here would be one unbroken pass over the
+        // entire page. Controllers on the old tree go with removedNodes.
+        window.VSC.logger.debug('Document element replaced, rescanning');
+        this.onRescanNeeded();
         return;
       }
 
@@ -283,7 +291,7 @@ class VideoMutationObserver {
    * A custom element with no definition yet has no shadow root to watch, and
    * gaining one on upgrade is not a DOM mutation. Ask the registry to say
    * when its name is defined; upgrade runs synchronously inside define(), so
-   * the roots exist by the time onDefinition fires.
+   * the roots exist by the time onRescanNeeded fires.
    * @param {Element} element - Element met by a scan or a mutation walk
    */
   awaitDefinition(element) {
@@ -307,7 +315,7 @@ class VideoMutationObserver {
         // stop() may have run while the definition was pending.
         if (this.awaitedDefinitions.delete(name)) {
           window.VSC.logger.debug(`Custom element <${name}> defined, rescanning`);
-          this.onDefinition();
+          this.onRescanNeeded();
         }
       },
       () => {
@@ -315,15 +323,6 @@ class VideoMutationObserver {
         // annotation-xml, ...) reject. Nothing to wait for.
       }
     );
-  }
-
-  /**
-   * Handle document replacement
-   * @private
-   */
-  onDocumentReplaced() {
-    // This callback should trigger reinitialization
-    window.VSC.logger.warn('Document replacement detected - full reinitialization needed');
   }
 
   /**

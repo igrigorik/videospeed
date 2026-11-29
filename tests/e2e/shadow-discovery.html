@@ -29,6 +29,14 @@
           }
         );
 
+      const buildDocument = (content) => {
+        const root = document.createElement('html');
+        const body = document.createElement('body');
+        body.append(content);
+        root.append(document.createElement('head'), body);
+        return root;
+      };
+
       const cases = {
         // Media in a shadow root at load, next to ordinary media. The light
         // scan succeeding used to cancel the only scan that looks in shadow DOM.
@@ -58,6 +66,24 @@
         'inserted-then-defined'() {
           setTimeout(() => stage.append(document.createElement('later-player')), 1500);
           setTimeout(() => definePlayer('later-player'), 3000);
+        },
+        // The page swaps in a whole new <html>, fully built, in one step.
+        'document-replaced'() {
+          setTimeout(() => {
+            document.replaceChild(buildDocument(media()), document.documentElement);
+          }, 2500);
+        },
+        // The same, the way React 18 does it after a failed whole-document
+        // hydration: remove the old root, then append the new one. The media
+        // sits in a shadow root to cover both halves of the walk.
+        'document-replaced-react-style'() {
+          setTimeout(() => {
+            const host = document.createElement('div');
+            host.attachShadow({ mode: 'open' }).append(media());
+            const replacement = buildDocument(host);
+            document.removeChild(document.documentElement);
+            document.appendChild(replacement);
+          }, 2500);
         },
         // Known limit: an ordinary element that gains a shadow root later.
         // Nothing observable happens, so this is expected to stay undiscovered.

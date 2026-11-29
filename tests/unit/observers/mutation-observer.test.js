@@ -272,6 +272,43 @@ describe('MutationObserver', () => {
     }
   });
 
+  it('asks for a deep scan when the page replaces its <html>, without walking it inline', () => {
+    const onVideoFound = vi.fn();
+    const onRescanNeeded = vi.fn();
+    const observer = new window.VSC.VideoMutationObserver(
+      { settings: {} },
+      onVideoFound,
+      () => {},
+      null,
+      onRescanNeeded
+    );
+
+    // A replacement root that arrives fully built, the way React 18 inserts
+    // one after a failed whole-document hydration.
+    const replacementRoot = document.createElement('html');
+    const replacementBody = document.createElement('body');
+    replacementBody.appendChild(document.createElement('video'));
+    replacementRoot.appendChild(replacementBody);
+    const documentElement = vi
+      .spyOn(document, 'documentElement', 'get')
+      .mockReturnValue(replacementRoot);
+
+    try {
+      observer.processChildListMutation({
+        type: 'childList',
+        addedNodes: [replacementRoot],
+        removedNodes: [],
+        target: document,
+      });
+
+      expect(onRescanNeeded).toHaveBeenCalledTimes(1);
+      // The sliced deep scan owns the walk; nothing is attached from here.
+      expect(onVideoFound).not.toHaveBeenCalled();
+    } finally {
+      documentElement.mockRestore();
+    }
+  });
+
   describe('custom elements without a definition', () => {
     let tagCounter = 0;
     const uniqueTag = () => `vsctest-late-${Date.now()}-${(tagCounter += 1)}`;

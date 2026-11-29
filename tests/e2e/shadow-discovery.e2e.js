@@ -1,6 +1,7 @@
 /**
  * Media discovery E2E: media inside open shadow roots is found no matter
- * when its shadow root or its definition appears (docs/media-discovery.md).
+ * when its shadow root or its definition appears, and media survives the page
+ * replacing its whole document element (docs/media-discovery.md).
  */
 
 import { launchChromeWithExtension, assert, sleep } from './e2e-utils.js';
@@ -79,6 +80,12 @@ export default async function runShadowDiscoveryE2ETests() {
     await discovers(
       'inserted-then-defined',
       'finds media of a custom element inserted undefined and defined later'
+    );
+
+    await discovers('document-replaced', 'finds media in an <html> the page swaps in whole');
+    await discovers(
+      'document-replaced-react-style',
+      'finds shadow-DOM media after the root is removed and a new one appended'
     );
 
     await runTest('ordinary media beside shadow-DOM media keeps its controller', async () => {
