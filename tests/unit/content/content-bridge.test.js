@@ -176,7 +176,7 @@ describe('content-bridge', () => {
   let cleanupIntercept = null;
 
   beforeEach(() => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     installChromeMock();
     resetMockStorage();
     restoreChromeMock = promisifyChromeMock();
