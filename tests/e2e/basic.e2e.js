@@ -183,6 +183,57 @@ export default async function runBasicE2ETests() {
       }
     );
 
+    await runTest('Typing in a text field inside a shadow root is not a shortcut', async () => {
+      // A web-component editor: the field sits in a shadow root, so a
+      // document-level listener sees the host as the event target (#1614).
+      await page.evaluate(() => {
+        const host = document.createElement('div');
+        host.id = 'shadow-editor';
+        host.attachShadow({ mode: 'open' }).innerHTML =
+          '<div id="editable" contenteditable style="min-height:24px;width:200px"></div><input id="field" />';
+        document.body.appendChild(host);
+      });
+
+      // With exclusive shortcuts on, a wrongly matched key is swallowed as
+      // well as acted on, which is how the bug was reported.
+      for (const exclusiveKeys of [false, true]) {
+        for (const fieldId of ['editable', 'field']) {
+          const speedBefore = await page.evaluate(
+            (exclusive, id) => {
+              window.VSC_controller.config.settings.exclusiveKeys = exclusive;
+              const field = document.getElementById('shadow-editor').shadowRoot.getElementById(id);
+              field.textContent = '';
+              field.value = '';
+              field.focus();
+              return document.querySelector('video').playbackRate;
+            },
+            exclusiveKeys,
+            fieldId
+          );
+
+          // CDP keyboard input is trusted browser input, typed into the focused field.
+          await page.keyboard.type('dd', { delay: 40 });
+          await sleep(200);
+
+          const after = await page.evaluate((id) => {
+            const field = document.getElementById('shadow-editor').shadowRoot.getElementById(id);
+            return {
+              typed: id === 'field' ? field.value : field.textContent,
+              speed: document.querySelector('video').playbackRate,
+            };
+          }, fieldId);
+          const where = `${fieldId}, exclusiveKeys=${exclusiveKeys}`;
+          assert.equal(after.typed, 'dd', `Both letters should reach the field (${where})`);
+          assert.equal(after.speed, speedBefore, `Speed should not change while typing (${where})`);
+        }
+      }
+
+      await page.evaluate(() => {
+        window.VSC_controller.config.settings.exclusiveKeys = false;
+        document.getElementById('shadow-editor').remove();
+      });
+    });
+
     // Take a screenshot for verification
     await takeScreenshot(page, 'basic-test-final.png');
   } catch (error) {

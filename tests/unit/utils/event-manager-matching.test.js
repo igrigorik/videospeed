@@ -75,6 +75,110 @@ describe('EventManager Matching', () => {
     }
   });
 
+  // Typing context: a key typed into a text field is never a shortcut.
+
+  describe('while typing', () => {
+    const FASTER = [
+      { action: 'faster', code: 'KeyD', key: 68, keyCode: 68, value: 0.1, force: false },
+    ];
+
+    /** Press D in `field`, heard the way the extension hears it: on the document. */
+    function typeInto(eventManager, field) {
+      const listener = (event) => eventManager.handleKeydown(event);
+      document.addEventListener('keydown', listener, true);
+      try {
+        field.dispatchEvent(
+          new KeyboardEvent('keydown', { code: 'KeyD', key: 'd', bubbles: true, composed: true })
+        );
+      } finally {
+        document.removeEventListener('keydown', listener, true);
+      }
+    }
+
+    function shadowHost() {
+      const host = document.createElement('div');
+      host.attachShadow({ mode: 'open' });
+      mockDOM.container.appendChild(host);
+      return host;
+    }
+
+    it.each([
+      ['an input', () => document.createElement('input')],
+      ['a textarea', () => document.createElement('textarea')],
+      [
+        'editable content',
+        () => {
+          const editable = document.createElement('div');
+          // jsdom does not derive isContentEditable from the attribute.
+          Object.defineProperty(editable, 'isContentEditable', { value: true });
+          return editable;
+        },
+      ],
+    ])('ignores a key typed into %s inside a shadow root', (_label, createField) => {
+      const { eventManager, actions } = setupEnv(FASTER);
+      const host = shadowHost();
+      const field = host.shadowRoot.appendChild(createField());
+
+      typeInto(eventManager, field);
+
+      expect(actions).toEqual([]);
+    });
+
+    it('ignores a key typed into a field two shadow roots deep', () => {
+      const { eventManager, actions } = setupEnv(FASTER);
+      const inner = shadowHost().shadowRoot.appendChild(document.createElement('div'));
+      const field = inner
+        .attachShadow({ mode: 'open' })
+        .appendChild(document.createElement('textarea'));
+
+      typeInto(eventManager, field);
+
+      expect(actions).toEqual([]);
+    });
+
+    it('still ignores a key typed into an ordinary field', () => {
+      const { eventManager, actions } = setupEnv(FASTER);
+      const field = mockDOM.container.appendChild(document.createElement('input'));
+
+      typeInto(eventManager, field);
+
+      expect(actions).toEqual([]);
+    });
+
+    it('runs the shortcut for a key pressed on a non-field inside a shadow root', () => {
+      const { eventManager, actions } = setupEnv(FASTER);
+      const button = shadowHost().shadowRoot.appendChild(document.createElement('button'));
+
+      typeInto(eventManager, button);
+
+      expect(actions).toEqual([{ action: 'faster', value: 0.1 }]);
+    });
+
+    it('cannot see into a closed shadow root: the host is all the page reveals', () => {
+      const { eventManager, actions } = setupEnv(FASTER);
+      const host = document.createElement('div');
+      const field = host
+        .attachShadow({ mode: 'closed' })
+        .appendChild(document.createElement('input'));
+      mockDOM.container.appendChild(host);
+
+      typeInto(eventManager, field);
+
+      // Known limit. If this starts passing as [], the comment on keyOrigin is stale.
+      expect(actions).toEqual([{ action: 'faster', value: 0.1 }]);
+    });
+
+    it('falls back to the event target when the event has no composed path', () => {
+      const { eventManager, actions } = setupEnv(FASTER);
+
+      eventManager.handleKeydown(
+        makeEvent({ code: 'KeyD', key: 'd', target: document.createElement('input') })
+      );
+
+      expect(actions).toEqual([]);
+    });
+  });
+
   // Chord matching
 
   it('Chord: Ctrl+KeyS matches chord binding, not simple binding', () => {
