@@ -46,3 +46,25 @@ jobs:
           name: videospeed-release-node-${{ matrix.node-version }}
           path: release/videospeed-*.zip
           retention-days: 7
+
+  # The npm scripts are the contributor interface, and npm runs them through
+  # cmd.exe on Windows. Nothing else exercises that path, so POSIX-only syntax
+  # in a script goes unnoticed until someone reports it (#1620). This job runs
+  # the scripts a contributor needs; release tooling stays on the Linux job.
+  windows-scripts:
+    name: npm scripts on Windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: '1'
+      - run: npm run lint
+      - run: npm run build:release
+      - run: npm test

@@ -13,7 +13,11 @@ const require = createRequire(import.meta.url);
 const pkg = require(path.join(rootDir, 'package.json'));
 
 const isWatch = process.argv.includes('--watch');
-const isRelease = process.env.RELEASE === '1';
+// `--release` is what the npm script passes: an inline `RELEASE=1 node ...`
+// prefix is POSIX shell syntax, and npm runs scripts through cmd.exe on
+// Windows, where it is read as a command named RELEASE (#1620). The
+// environment variable still works for anyone who sets it themselves.
+const isRelease = process.argv.includes('--release') || process.env.RELEASE === '1';
 
 const common = {
   bundle: true,
