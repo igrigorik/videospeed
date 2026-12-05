@@ -398,6 +398,7 @@ describe('VideoController', () => {
     const observeSeek = vi.spyOn(classifier, 'observeSeek');
     const observeMediaInit = vi.spyOn(classifier, 'observeMediaInit');
     const clearEchoTransaction = vi.spyOn(arbitration, 'clearEchoTransaction');
+    const onUserSeek = vi.spyOn(arbitration, 'onUserSeek');
     const mockVideo = createMockVideo({ readyState: 1 });
     mockDOM.container.appendChild(mockVideo);
 
@@ -426,6 +427,9 @@ describe('VideoController', () => {
 
     expect(observeSeek).toHaveBeenNthCalledWith(1, mockVideo, 100);
     expect(observeSeek).toHaveBeenNthCalledWith(2, mockVideo, 200);
+    // Only `seeking` opens a fresh fight budget; `seeked` is the same seek.
+    expect(onUserSeek).toHaveBeenCalledTimes(1);
+    expect(onUserSeek).toHaveBeenCalledWith(mockVideo, 100);
     expect(observeMediaInit).toHaveBeenCalledWith(mockVideo, 300);
     expect(clearEchoTransaction).toHaveBeenCalledWith(mockVideo);
 
@@ -437,6 +441,7 @@ describe('VideoController', () => {
     mockVideo.dispatchEvent({ type: 'loadstart', timeStamp: 600 });
 
     expect(observeSeek).toHaveBeenCalledTimes(seekCallsAfterRemoval);
+    expect(onUserSeek).toHaveBeenCalledTimes(1);
     expect(observeMediaInit).toHaveBeenCalledTimes(initCallsAfterRemoval);
     expect(removedTypes).toEqual(
       expect.arrayContaining(['play', 'seeking', 'seeked', 'loadstart'])

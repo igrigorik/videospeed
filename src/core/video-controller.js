@@ -244,6 +244,12 @@ class VideoController {
     this.handleSeekEvidence = (event) => {
       this.arbitration.classifier?.observeSeek(this.video, event.timeStamp);
     };
+    // A user-driven seek also starts a fresh fight budget (#1617): per-seek
+    // rate resets must not add up to a surrender across separate seeks.
+    this.handleSeeking = (event) => {
+      this.handleSeekEvidence(event);
+      this.arbitration.onUserSeek(this.video, event.timeStamp);
+    };
     this.handleSeek = (event) => {
       this.handleSeekEvidence(event);
       if (event.target.readyState < 2) {
@@ -261,7 +267,7 @@ class VideoController {
     // `loadstart` marks a resource boundary on a reused element; ordinary MSE
     // representation switches need not emit it.
     this.video.addEventListener('play', this.handlePlay);
-    this.video.addEventListener('seeking', this.handleSeekEvidence);
+    this.video.addEventListener('seeking', this.handleSeeking);
     this.video.addEventListener('seeked', this.handleSeek);
     this.video.addEventListener('loadstart', this.handleMediaInit);
 
@@ -322,10 +328,11 @@ class VideoController {
       this.video.removeEventListener('seeked', this.handleSeek);
       this.handleSeek = null;
     }
-    if (this.handleSeekEvidence) {
-      this.video.removeEventListener('seeking', this.handleSeekEvidence);
-      this.handleSeekEvidence = null;
+    if (this.handleSeeking) {
+      this.video.removeEventListener('seeking', this.handleSeeking);
+      this.handleSeeking = null;
     }
+    this.handleSeekEvidence = null;
     if (this.handleMediaInit) {
       this.video.removeEventListener('loadstart', this.handleMediaInit);
       this.handleMediaInit = null;
