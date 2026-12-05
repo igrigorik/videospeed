@@ -43,7 +43,13 @@ class ActionHandler {
     const isPlaybackBroadcast = !targetController && !['display', 'blink', 'drag'].includes(action);
     // Resolve the targets before a play/pause action can change who is playing.
     const targets = isPlaybackBroadcast
-      ? mediaTags.filter((video) => !video.ended || !video.vsc?.overlapGroup?.hasPlayingVideo())
+      ? mediaTags.filter((video) => {
+          // An emptied media element can still have a controller and a stale currentSrc.
+          if (video.paused && video.readyState === HTMLMediaElement.HAVE_NOTHING) {
+            return false;
+          }
+          return !video.ended || !video.vsc?.overlapGroup?.hasPlayingVideo();
+        })
       : mediaTags;
 
     const authorityBatch = this.createAuthorityBatch();

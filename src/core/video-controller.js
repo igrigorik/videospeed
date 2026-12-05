@@ -259,6 +259,10 @@ class VideoController {
       this.arbitration.clearEchoTransaction(this.video);
       this.arbitration.classifier?.observeMediaInit(this.video, event.timeStamp);
     };
+    this.handleEmptied = () => {
+      this.clearFlashTimer();
+      this.div.classList.remove('vsc-show');
+    };
 
     // `seeking` covers resets during an active seek; `seeked` refreshes the
     // evidence window after slow seeks while retaining its lifecycle restore.
@@ -268,6 +272,7 @@ class VideoController {
     this.video.addEventListener('seeking', this.handleSeekEvidence);
     this.video.addEventListener('seeked', this.handleSeek);
     this.video.addEventListener('loadstart', this.handleMediaInit);
+    this.video.addEventListener('emptied', this.handleEmptied);
 
     if (this.overlapGroup) {
       this.handleEnded = () => this.overlapGroup.update();
@@ -304,6 +309,13 @@ class VideoController {
     });
   }
 
+  clearFlashTimer() {
+    if (this.div?.flashTimer !== undefined) {
+      clearTimeout(this.div.flashTimer);
+      this.div.flashTimer = undefined;
+    }
+  }
+
   /**
    * Remove controller and clean up
    */
@@ -312,10 +324,7 @@ class VideoController {
 
     // A detached controller must not be retained or mutated by a pending
     // visibility flash callback after its media/controller lifecycle ends.
-    if (this.div?.flashTimer !== undefined) {
-      clearTimeout(this.div.flashTimer);
-      this.div.flashTimer = undefined;
-    }
+    this.clearFlashTimer();
 
     // Remove DOM element
     if (this.div && this.div.parentNode) {
@@ -342,6 +351,10 @@ class VideoController {
     if (this.handleMediaInit) {
       this.video.removeEventListener('loadstart', this.handleMediaInit);
       this.handleMediaInit = null;
+    }
+    if (this.handleEmptied) {
+      this.video.removeEventListener('emptied', this.handleEmptied);
+      this.handleEmptied = null;
     }
     if (this.handleLoadedMetadata) {
       this.video.removeEventListener('loadedmetadata', this.handleLoadedMetadata);

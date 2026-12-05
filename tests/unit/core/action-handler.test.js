@@ -95,6 +95,42 @@ describe('ActionHandler', () => {
     expect(mockVideo.playbackRate).toBe(1.1);
   });
 
+  it('keeps an emptied ad hidden when changing the main video speed', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+    const eventManager = new window.VSC.EventManager(config, null);
+    const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+
+    vi.useFakeTimers();
+    try {
+      const ad = createTestVideoWithController(config, actionHandler, { readyState: 4 });
+      actionHandler.runAction('faster', 0.1);
+      expect(ad.playbackRate).toBe(1.1);
+      expect(ad.vsc.div.classList.contains('vsc-show')).toBe(true);
+
+      // A player can unload the ad while leaving its element and currentSrc in place.
+      ad.readyState = HTMLMediaElement.HAVE_NOTHING;
+      ad.paused = true;
+      ad.playbackRate = 1;
+      ad.vsc.div.classList.add('vsc-hidden');
+      ad.dispatchEvent({ type: 'emptied' });
+      expect(ad.vsc.div.classList.contains('vsc-show')).toBe(false);
+      const main = createTestVideoWithController(config, actionHandler, { readyState: 4 });
+
+      actionHandler.runAction('faster', 0.1);
+
+      expect(main.playbackRate).toBe(1.1);
+      expect(ad.playbackRate).toBe(1);
+      expect(ad.vsc.div.classList.contains('vsc-show')).toBe(false);
+
+      ad.readyState = HTMLMediaElement.HAVE_METADATA;
+      actionHandler.runAction('faster', 0.1);
+      expect(ad.playbackRate).toBe(1.1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ActionHandler should handle slower action', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
