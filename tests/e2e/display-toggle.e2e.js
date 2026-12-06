@@ -499,6 +499,70 @@ async function testDisplayToggle() {
     }
 
     console.log('   ✅ Mixed-controller local/broadcast/release transitions');
+
+    // A player that keeps a spent ad element beside the content element
+    // unloads it instead of removing it (Dailymotion pre-rolls, #1656). The
+    // browser leaves currentSrc on the old resource, so availability has to
+    // come from the element's real state, and a speed change that flashes
+    // every controller must not reveal the unloaded one.
+    await page.goto(dualVideoPath, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(
+      () => document.getElementById('videoA')?.vsc && document.getElementById('videoB')?.vsc,
+      { timeout: 15000, polling: 100 }
+    );
+    const adSource = await page.evaluate(async () => {
+      const ad = document.getElementById('videoA');
+      const url = ad.currentSrc;
+      ad.replaceChildren();
+      ad.src = url;
+      await new Promise((resolve) => ad.addEventListener('loadeddata', resolve, { once: true }));
+      return url;
+    });
+    await waitForDualControllerStates(
+      page,
+      { video1: { visible: true }, video2: { visible: true } },
+      'loaded ad and content controllers'
+    );
+
+    const staleCurrentSrc = await page.evaluate(async () => {
+      const ad = document.getElementById('videoA');
+      const emptied = new Promise((resolve) =>
+        ad.addEventListener('emptied', resolve, { once: true })
+      );
+      ad.removeAttribute('src');
+      ad.load();
+      await emptied;
+      return ad.currentSrc;
+    });
+    if (staleCurrentSrc !== adSource) {
+      throw new Error(`expected a stale currentSrc after unload, got "${staleCurrentSrc}"`);
+    }
+    await waitForDualControllerStates(
+      page,
+      { video1: { visible: false }, video2: { visible: true } },
+      'unloaded ad controller hides'
+    );
+
+    await page.keyboard.press('d');
+    await page.waitForFunction(
+      () => document.getElementById('videoB').vsc.div.classList.contains('vsc-show'),
+      { timeout: 2000, polling: 50 }
+    );
+    await waitForDualControllerStates(
+      page,
+      { video1: { visible: false }, video2: { visible: true } },
+      'speed-change flash leaves the unloaded ad controller hidden'
+    );
+
+    await page.evaluate((url) => {
+      document.getElementById('videoA').src = url;
+    }, adSource);
+    await waitForDualControllerStates(
+      page,
+      { video1: { visible: true }, video2: { visible: true } },
+      'controller returns when the element loads media again'
+    );
+    console.log('   ✅ Unloaded media stays hidden through a speed-change flash');
     console.log('✅ Display visibility override test passed!');
     return { success: true };
   } catch (error) {
