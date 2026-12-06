@@ -253,9 +253,20 @@ describe('MutationObserver', () => {
     // An observer hands each batch to requestIdleCallback. Holding those
     // callbacks reproduces the window in which stop() can land between a
     // batch being delivered and being processed (#1664).
+    //
+    // Hold only the observer's own callbacks. The setup file auto-starts
+    // inject.js, and on a slow runner its startup idle work (doWork) can be
+    // queued while a test holds the stub; counting it made the queue-length
+    // precondition fail on the Windows CI job. Anything else passes through.
     function holdIdleCallbacks() {
       const queued = [];
-      vi.stubGlobal('requestIdleCallback', (callback) => queued.push(callback));
+      const passThrough = globalThis.requestIdleCallback;
+      vi.stubGlobal('requestIdleCallback', (callback, options) => {
+        if (!new Error().stack.includes('mutation-observer.js')) {
+          return passThrough(callback, options);
+        }
+        return queued.push(callback);
+      });
       return {
         queued,
         drain: () => queued.splice(0).forEach((callback) => callback()),
