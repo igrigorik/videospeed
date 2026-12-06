@@ -550,6 +550,43 @@ class SpeedArbitration {
   }
 
   /**
+   * A seek the user just drove opens a fresh exchange for this media.
+   *
+   * Players commonly reset playbackRate to 1.0 as a side effect of every
+   * seek. Each reset costs one fight, and the fight window only expires after
+   * FIGHT_WINDOW_MS of quiet, so a viewer mashing "skip 10s" or clicking
+   * around the timeline chains five resets into one "war" and VSC surrenders
+   * locally (#1617). Those resets are not one escalating conflict; each is
+   * one correction for one seek. Expiring the window at the seek boundary
+   * keeps MAX_FIGHT bounding a genuine ping-pong inside a single seek while
+   * no longer summing unrelated seeks.
+   *
+   * Gated on recent user input: a page that seeks on its own (catch-up,
+   * ad stitching) and keeps resetting is the machine war the budget exists
+   * to end, so autonomous seeks keep the legacy accounting. Surrendered
+   * media are not revived here: expiry only resets the count, never the
+   * phase, matching the FightWindowExpire action in SpeedArbiter.tla, which
+   * may already fire at any moment.
+   *
+   * @param {HTMLMediaElement} video
+   * @param {number} timeStamp - the `seeking` event's timeStamp
+   */
+  onUserSeek(video, timeStamp) {
+    const conflict = this.conflicts.get(video);
+    if (!conflict || conflict.epoch !== this.authorityEpoch || conflict.fightCount === 0) {
+      return;
+    }
+    if (this.classifier.isQuietContext(timeStamp)) {
+      return;
+    }
+    const A = window.VSC.SpeedArbiter;
+    const { state } = this.stateFor(video);
+    const { state: next } = A.step(state, { type: A.EVENTS.FIGHT_WINDOW_EXPIRE });
+    this.clearFightTimer(conflict);
+    this.applyState(conflict, next);
+  }
+
+  /**
    * Return the lifecycle write target for one media element, if it remains
    * locally enforcing shared authority.
    * @param {HTMLMediaElement} video

@@ -692,6 +692,77 @@ describe('EventManager', () => {
     expect(fightCount(eventManager.arbitration, mockVideo)).toBe(0);
   });
 
+  // #1617: players reset playbackRate on every seek. Separate user seeks
+  // inside one fight window must not add up to a local surrender.
+  describe('seek boundaries', () => {
+    async function seekWorld() {
+      const config = window.VSC.videoSpeedConfig;
+      await config.load();
+      config.settings.lastSpeed = 2.0;
+      const actionHandler = new window.VSC.ActionHandler(config, null);
+      const eventManager = new window.VSC.EventManager(config, actionHandler);
+      const video = createMockVideo({ playbackRate: 2.0 });
+      video.vsc = { speedIndicator: { textContent: '2.00' } };
+      Object.defineProperty(video, 'readyState', { value: 4, configurable: true });
+      const arbitration = eventManager.arbitration;
+      // One seek: optional user click, `seeking`, then the site's 1.0 reset.
+      const seek = (now, { user = true } = {}) => {
+        if (user) {
+          arbitration.classifier.observeClick({ timeStamp: now - 5 });
+        }
+        arbitration.classifier.observeSeek(video, now);
+        arbitration.onUserSeek(video, now);
+        video.playbackRate = 1.0;
+        eventManager.handleRateChange({
+          composedPath: () => [video],
+          target: video,
+          detail: null,
+          timeStamp: now + 10,
+          stopImmediatePropagation: () => {},
+        });
+      };
+      return { config, arbitration, video, seek };
+    }
+
+    it('keeps restoring speed across rapid user-driven seeks', async () => {
+      const { config, arbitration, video, seek } = await seekWorld();
+      const seeks = window.VSC.SpeedArbiter.DEFAULT_MAX_FIGHT + 3;
+      // Base past QUIET_CONTEXT_MS so only the clicks above make it non-quiet.
+      for (let i = 0; i < seeks; i++) {
+        seek(10000 + i * 300);
+      }
+
+      expect(video.playbackRate).toBe(2.0);
+      expect(arbitration.conflicts.get(video)).toMatchObject({
+        mode: window.VSC.SpeedArbiter.MODES.HOLDING,
+        fightCount: 1,
+      });
+      expect(config.settings.lastSpeed).toBe(2.0);
+    });
+
+    it('keeps the fight budget across seeks the page drives on its own', async () => {
+      const { arbitration, video, seek } = await seekWorld();
+      const seeks = window.VSC.SpeedArbiter.DEFAULT_MAX_FIGHT + 1;
+      for (let i = 0; i < seeks; i++) {
+        seek(10000 + i * 300, { user: false });
+      }
+
+      expect(video.playbackRate).toBe(1.0);
+      expect(arbitration.conflicts.get(video).mode).not.toBe(window.VSC.SpeedArbiter.MODES.HOLDING);
+    });
+
+    it('does not revive a media that already stood down', async () => {
+      const { arbitration, video } = await seekWorld();
+      const conflict = arbitration.conflictFor(video);
+      Object.assign(conflict, { mode: window.VSC.SpeedArbiter.MODES.SUPPRESSED, fightCount: 0 });
+      arbitration.classifier.observeClick({ timeStamp: 9995 });
+
+      arbitration.onUserSeek(video, 10000);
+
+      expect(conflict.mode).toBe(window.VSC.SpeedArbiter.MODES.SUPPRESSED);
+    });
+  });
+
   it('fight-window expiry preserves the local phase and re-arm budget', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
