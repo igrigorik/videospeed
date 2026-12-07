@@ -4,6 +4,14 @@
 
 window.VSC = window.VSC || {};
 
+// Cap buffered MutationRecords while waiting for an idle callback. In a
+// backgrounded or continuously busy tab Chrome suppresses requestIdleCallback
+// indefinitely while MutationObserver still fires, so an unbounded queue
+// would pin every MutationRecord and its detached DOM subtrees in memory.
+// Past this limit the buffer is dropped and idle recovery falls back to a
+// full deep scan plus tracked-media reconciliation.
+const MAX_PENDING_MUTATIONS = 1000;
+
 class VideoMutationObserver {
   constructor(config, onVideoFound, onVideoRemoved, mediaObserver, onRescanNeeded = () => {}) {
     this.config = config;
@@ -12,7 +20,8 @@ class VideoMutationObserver {
     this.mediaObserver = mediaObserver;
     // Asks the owner for a deep scan (docs/media-discovery.md) when shadow
     // roots or media may have appeared without a mutation this class can
-    // walk cheaply: a late custom element definition, a replaced <html>.
+    // walk cheaply: a late custom element definition, a replaced <html>, or
+    // a mutation buffer that overflowed while idle callbacks were suppressed.
     this.onRescanNeeded = onRescanNeeded;
     this.observer = null;
     // Set by stop(). Disconnecting an observer does not recall a batch it
@@ -22,6 +31,12 @@ class VideoMutationObserver {
     // never restarted (re-enabling takes effect on reload), so a flag is
     // enough and no generation counter is needed.
     this.stopped = false;
+
+    // Coalesced mutation queue behind at most one pending requestIdleCallback.
+    this.pendingMutations = [];
+    this.mutationQueueOverflowed = false;
+    this.idleCallbackScheduled = false;
+    this.idleCallbackId = null;
 
     // Discovery contract (docs/media-discovery.md): every open shadow root is
     // watched from the moment it is known. One observer serves all of them;
@@ -44,9 +59,7 @@ class VideoMutationObserver {
       // Process mutations when the browser is genuinely idle — no forced timeout.
       // Sites do async post-load init that's sensitive to DOM insertions; a
       // forced timeout can fire during that window.
-      requestIdleCallback(() => {
-        this.processMutations(mutations);
-      });
+      this.enqueueMutations(mutations);
     });
 
     const observerOptions = {
@@ -57,6 +70,90 @@ class VideoMutationObserver {
 
     this.observer.observe(document, observerOptions);
     window.VSC.logger.debug('Video mutation observer started');
+  }
+
+  /**
+   * Coalesce mutation batches behind a single pending requestIdleCallback,
+   * dropping the buffer and falling back to a full rescan if mutations pile
+   * up past MAX_PENDING_MUTATIONS while idle callbacks are throttled.
+   * @param {Array<MutationRecord>} mutations - Delivered mutation batch
+   * @param {IdleRequestOptions} [idleOptions] - Optional requestIdleCallback options
+   * @private
+   */
+  enqueueMutations(mutations, idleOptions) {
+    if (this.stopped || !mutations || mutations.length === 0) {
+      return;
+    }
+
+    if (!this.mutationQueueOverflowed) {
+      if (this.pendingMutations.length + mutations.length > MAX_PENDING_MUTATIONS) {
+        this.pendingMutations = [];
+        this.mutationQueueOverflowed = true;
+      } else {
+        for (let i = 0; i < mutations.length; i += 1) {
+          this.pendingMutations.push(mutations[i]);
+        }
+      }
+    }
+
+    if (!this.idleCallbackScheduled) {
+      this.idleCallbackScheduled = true;
+      const flush = () => this.flushPendingMutations();
+      this.idleCallbackId = idleOptions
+        ? requestIdleCallback(flush, idleOptions)
+        : requestIdleCallback(flush);
+    }
+  }
+
+  /**
+   * Drain coalesced mutations or recover from buffer overflow when idle.
+   * @private
+   */
+  flushPendingMutations() {
+    this.idleCallbackScheduled = false;
+    this.idleCallbackId = null;
+
+    const overflowed = this.mutationQueueOverflowed;
+    const batch = this.pendingMutations;
+    this.pendingMutations = [];
+    this.mutationQueueOverflowed = false;
+
+    if (this.stopped) {
+      return;
+    }
+
+    if (overflowed) {
+      this.reconcileTrackedMedia();
+      this.onRescanNeeded();
+      return;
+    }
+
+    this.processMutations(batch);
+  }
+
+  /**
+   * Reconcile already-tracked media after a mutation buffer overflow: remove
+   * controllers for media that disconnected while updates were dropped, and
+   * refresh visibility on media that remained connected.
+   * @private
+   */
+  reconcileTrackedMedia() {
+    const controllers = window.VSC.stateManager?.controllers;
+    if (!controllers) {
+      return;
+    }
+
+    for (const info of Array.from(controllers.values())) {
+      const media = info.controller?.video || info.element;
+      if (!media) {
+        continue;
+      }
+      if (!media.isConnected) {
+        this.onVideoRemoved(media);
+      } else {
+        this.recheckVideoElement(media);
+      }
+    }
   }
 
   /**
@@ -279,12 +376,7 @@ class VideoMutationObserver {
 
     if (!this.shadowObserver) {
       this.shadowObserver = new MutationObserver((mutations) => {
-        requestIdleCallback(
-          () => {
-            this.processMutations(mutations);
-          },
-          { timeout: 500 }
-        );
+        this.enqueueMutations(mutations, { timeout: 500 });
       });
     }
 
@@ -342,6 +434,20 @@ class VideoMutationObserver {
    */
   stop() {
     this.stopped = true;
+
+    if (this.idleCallbackScheduled) {
+      if (
+        typeof cancelIdleCallback === 'function' &&
+        this.idleCallbackId !== null &&
+        this.idleCallbackId !== undefined
+      ) {
+        cancelIdleCallback(this.idleCallbackId);
+      }
+      this.idleCallbackScheduled = false;
+      this.idleCallbackId = null;
+    }
+    this.pendingMutations = [];
+    this.mutationQueueOverflowed = false;
 
     if (this.observer) {
       this.observer.disconnect();
