@@ -138,9 +138,7 @@ class VideoController {
     // Apply all CSS classes at once to prevent race condition flash
     const cssClasses = ['vsc-controller'];
 
-    // Only hide controller if video has no source AND is not ready/functional
-    // This prevents hiding controllers for live streams or dynamically loaded videos
-    if (!this.video.currentSrc && !this.video.src && this.video.readyState < 2) {
+    if (this.hasNoSource()) {
       cssClasses.push('vsc-nosource');
     }
 
@@ -258,9 +256,13 @@ class VideoController {
       mediaEventAction.call(this, event);
     };
     this.handleMediaInit = (event) => {
+      this.syncSourceAvailability();
       this.arbitration.clearEchoTransaction(this.video);
       this.arbitration.classifier?.observeMediaInit(this.video, event.timeStamp);
     };
+    // `emptied` is the only signal when a page unloads media by clearing the
+    // source and calling load(): no `loadstart` follows, because nothing loads.
+    this.handleEmptied = () => this.syncSourceAvailability();
 
     // `seeking` covers resets during an active seek; `seeked` refreshes the
     // evidence window after slow seeks while retaining its lifecycle restore.
@@ -270,8 +272,43 @@ class VideoController {
     this.video.addEventListener('seeking', this.handleSeeking);
     this.video.addEventListener('seeked', this.handleSeek);
     this.video.addEventListener('loadstart', this.handleMediaInit);
+    this.video.addEventListener('emptied', this.handleEmptied);
 
-    window.VSC.logger.debug('Added media event handlers: play, seeking, seeked, loadstart');
+    window.VSC.logger.debug(
+      'Added media event handlers: play, seeking, seeked, loadstart, emptied'
+    );
+  }
+
+  /**
+   * Whether the element has nothing to play and nothing it could load.
+   *
+   * Asks what the element could load (src attribute, srcObject, <source>
+   * children), not `currentSrc`: browsers keep `currentSrc` pointing at the
+   * last resource after a page unloads it (removeAttribute('src') or src = '',
+   * then load()), so it reports a source on an element that has none. Players
+   * that keep a spent ad element next to the content element do exactly that.
+   *
+   * Media that already has data stays available whatever its attributes say:
+   * removing `src` without load() leaves the old resource playing.
+   * @returns {boolean}
+   * @private
+   */
+  hasNoSource() {
+    const video = this.video;
+    if (video.readyState >= 2) {
+      return false;
+    }
+    return !video.getAttribute('src') && !video.srcObject && !video.querySelector('source');
+  }
+
+  /**
+   * Re-derive `vsc-nosource` from the element's current state. The class is
+   * the final hide in the shadow CSS, so a speed-change flash cannot reveal
+   * the controller of unloaded media.
+   * @private
+   */
+  syncSourceAvailability() {
+    this.div?.classList.toggle('vsc-nosource', this.hasNoSource());
   }
 
   /**
@@ -281,23 +318,15 @@ class VideoController {
   setupMutationObserver() {
     this.targetObserver = new MutationObserver((mutations) => {
       mutations.forEach((mutation) => {
-        if (
-          mutation.type === 'attributes' &&
-          (mutation.attributeName === 'src' || mutation.attributeName === 'currentSrc')
-        ) {
+        if (mutation.type === 'attributes' && mutation.attributeName === 'src') {
           window.VSC.logger.debug('Mutation of A/V element detected');
-          const controller = this.div;
-          if (!mutation.target.src && !mutation.target.currentSrc) {
-            controller.classList.add('vsc-nosource');
-          } else {
-            controller.classList.remove('vsc-nosource');
-          }
+          this.syncSourceAvailability();
         }
       });
     });
 
     this.targetObserver.observe(this.video, {
-      attributeFilter: ['src', 'currentSrc'],
+      attributeFilter: ['src'],
     });
   }
 
@@ -336,6 +365,10 @@ class VideoController {
     if (this.handleMediaInit) {
       this.video.removeEventListener('loadstart', this.handleMediaInit);
       this.handleMediaInit = null;
+    }
+    if (this.handleEmptied) {
+      this.video.removeEventListener('emptied', this.handleEmptied);
+      this.handleEmptied = null;
     }
     if (this.handleLoadedMetadata) {
       this.video.removeEventListener('loadedmetadata', this.handleLoadedMetadata);

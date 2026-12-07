@@ -184,6 +184,97 @@ describe('VideoController', () => {
     expect(controller.div.classList.contains('vsc-nosource')).toBe(true);
   });
 
+  describe('source availability', () => {
+    async function createController(videoOptions, prepare) {
+      const config = window.VSC.videoSpeedConfig;
+      await config.load();
+      const eventManager = new window.VSC.EventManager(config, null);
+      const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+      const video = createMockVideo(videoOptions);
+      prepare?.(video);
+      mockDOM.container.appendChild(video);
+      const controller = new window.VSC.VideoController(video, null, config, actionHandler);
+      return { video, controller, actionHandler };
+    }
+
+    const isNoSource = (controller) => controller.div.classList.contains('vsc-nosource');
+
+    it('hides when the page unloads the media, despite a stale currentSrc', async () => {
+      const { video, controller, actionHandler } = await createController({ readyState: 4 }, (v) =>
+        v.setAttribute('src', 'https://example.com/ad.mp4')
+      );
+      expect(isNoSource(controller)).toBe(false);
+
+      // What a player does to a spent ad element. Browsers leave currentSrc
+      // pointing at the old resource, which the mock's fixed value reproduces.
+      video.removeAttribute('src');
+      video.readyState = 0;
+      video.dispatchEvent({ type: 'emptied', timeStamp: 0 });
+
+      expect(video.currentSrc).toBe('https://example.com/video.mp4');
+      expect(isNoSource(controller)).toBe(true);
+
+      // A later speed change flashes every controller; the class must survive
+      // it, because the shadow CSS lets vsc-nosource outrank vsc-show.
+      actionHandler.flashController(controller.div, 50);
+      expect(isNoSource(controller)).toBe(true);
+    });
+
+    it('treats src="" as unloaded', async () => {
+      const { video, controller } = await createController({ readyState: 4 }, (v) =>
+        v.setAttribute('src', 'https://example.com/ad.mp4')
+      );
+
+      video.setAttribute('src', '');
+      video.readyState = 0;
+      video.dispatchEvent({ type: 'emptied', timeStamp: 0 });
+
+      expect(isNoSource(controller)).toBe(true);
+    });
+
+    it('stays available across a source swap', async () => {
+      const { video, controller } = await createController({ readyState: 4 }, (v) =>
+        v.setAttribute('src', 'https://example.com/a.mp4')
+      );
+
+      // Assigning a new src also empties the element, but it has a candidate.
+      video.setAttribute('src', 'https://example.com/b.mp4');
+      video.readyState = 0;
+      video.dispatchEvent({ type: 'emptied', timeStamp: 0 });
+
+      expect(isNoSource(controller)).toBe(false);
+    });
+
+    it('returns when the element is reused for new media', async () => {
+      const { video, controller } = await createController({ readyState: 0, currentSrc: '' });
+      expect(isNoSource(controller)).toBe(true);
+
+      video.setAttribute('src', 'https://example.com/content.mp4');
+      video.dispatchEvent({ type: 'loadstart', timeStamp: 0 });
+
+      expect(isNoSource(controller)).toBe(false);
+    });
+
+    it('counts srcObject as a source', async () => {
+      const { controller } = await createController({ readyState: 0, currentSrc: '' }, (v) => {
+        Object.defineProperty(v, 'srcObject', { value: {}, configurable: true });
+      });
+
+      expect(isNoSource(controller)).toBe(false);
+    });
+
+    it('keeps media that still has data when only the attribute is removed', async () => {
+      const { video, controller } = await createController({ readyState: 4 }, (v) =>
+        v.setAttribute('src', 'https://example.com/a.mp4')
+      );
+
+      video.removeAttribute('src');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(isNoSource(controller)).toBe(false);
+    });
+  });
+
   it('VideoController should start hidden when configured', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
