@@ -32,11 +32,14 @@ class VideoMutationObserver {
     // enough and no generation counter is needed.
     this.stopped = false;
 
-    // Coalesced mutation queue behind at most one pending requestIdleCallback.
-    this.pendingMutations = [];
-    this.mutationQueueOverflowed = false;
-    this.idleCallbackScheduled = false;
-    this.idleCallbackId = null;
+    // One lane per observer, each with its own buffer and at most one pending
+    // requestIdleCallback. The lanes are separate because their timing differs
+    // on purpose: document batches wait for a truly idle browser (no forced
+    // timeout, so we never touch the page during a site's post-load init),
+    // while shadow-root batches are bounded at 500 ms. A shared callback would
+    // hand whichever lane scheduled first's timing to the other.
+    this.documentLane = this.createLane();
+    this.shadowLane = this.createLane({ timeout: 500 });
 
     // Discovery contract (docs/media-discovery.md): every open shadow root is
     // watched from the moment it is known. One observer serves all of them;
@@ -59,7 +62,7 @@ class VideoMutationObserver {
       // Process mutations when the browser is genuinely idle — no forced timeout.
       // Sites do async post-load init that's sensitive to DOM insertions; a
       // forced timeout can fire during that window.
-      this.enqueueMutations(mutations);
+      this.enqueueMutations(mutations, this.documentLane);
     });
 
     const observerOptions = {
@@ -73,50 +76,55 @@ class VideoMutationObserver {
   }
 
   /**
-   * Coalesce mutation batches behind a single pending requestIdleCallback,
-   * dropping the buffer and falling back to a full rescan if mutations pile
-   * up past MAX_PENDING_MUTATIONS while idle callbacks are throttled.
-   * @param {Array<MutationRecord>} mutations - Delivered mutation batch
-   * @param {IdleRequestOptions} [idleOptions] - Optional requestIdleCallback options
+   * @param {IdleRequestOptions} [idleOptions] - requestIdleCallback options for this lane
+   * @returns {{pending: Array<MutationRecord>, overflowed: boolean, idleCallbackId: number|null, idleOptions: IdleRequestOptions|undefined}}
    * @private
    */
-  enqueueMutations(mutations, idleOptions) {
+  createLane(idleOptions) {
+    return { pending: [], overflowed: false, idleCallbackId: null, idleOptions };
+  }
+
+  /**
+   * Coalesce a lane's mutation batches behind its single pending
+   * requestIdleCallback, dropping the buffer and falling back to a full
+   * rescan if mutations pile up past MAX_PENDING_MUTATIONS while idle
+   * callbacks are throttled.
+   * @param {Array<MutationRecord>} mutations - Delivered mutation batch
+   * @param {Object} [lane] - Lane the batch belongs to
+   * @private
+   */
+  enqueueMutations(mutations, lane = this.documentLane) {
     if (this.stopped || !mutations || mutations.length === 0) {
       return;
     }
 
-    if (!this.mutationQueueOverflowed) {
-      if (this.pendingMutations.length + mutations.length > MAX_PENDING_MUTATIONS) {
-        this.pendingMutations = [];
-        this.mutationQueueOverflowed = true;
+    if (!lane.overflowed) {
+      if (lane.pending.length + mutations.length > MAX_PENDING_MUTATIONS) {
+        lane.pending = [];
+        lane.overflowed = true;
       } else {
         for (let i = 0; i < mutations.length; i += 1) {
-          this.pendingMutations.push(mutations[i]);
+          lane.pending.push(mutations[i]);
         }
       }
     }
 
-    if (!this.idleCallbackScheduled) {
-      this.idleCallbackScheduled = true;
-      const flush = () => this.flushPendingMutations();
-      this.idleCallbackId = idleOptions
-        ? requestIdleCallback(flush, idleOptions)
+    if (lane.idleCallbackId === null) {
+      const flush = () => this.flushLane(lane);
+      lane.idleCallbackId = lane.idleOptions
+        ? requestIdleCallback(flush, lane.idleOptions)
         : requestIdleCallback(flush);
     }
   }
 
   /**
-   * Drain coalesced mutations or recover from buffer overflow when idle.
+   * Drain a lane's coalesced mutations, or recover from its buffer overflow.
+   * @param {Object} lane - Lane whose idle callback fired
    * @private
    */
-  flushPendingMutations() {
-    this.idleCallbackScheduled = false;
-    this.idleCallbackId = null;
-
-    const overflowed = this.mutationQueueOverflowed;
-    const batch = this.pendingMutations;
-    this.pendingMutations = [];
-    this.mutationQueueOverflowed = false;
+  flushLane(lane) {
+    const { overflowed, pending } = lane;
+    this.resetLane(lane);
 
     if (this.stopped) {
       return;
@@ -128,7 +136,17 @@ class VideoMutationObserver {
       return;
     }
 
-    this.processMutations(batch);
+    this.processMutations(pending);
+  }
+
+  /**
+   * @param {Object} lane - Lane to empty
+   * @private
+   */
+  resetLane(lane) {
+    lane.pending = [];
+    lane.overflowed = false;
+    lane.idleCallbackId = null;
   }
 
   /**
@@ -376,7 +394,7 @@ class VideoMutationObserver {
 
     if (!this.shadowObserver) {
       this.shadowObserver = new MutationObserver((mutations) => {
-        this.enqueueMutations(mutations, { timeout: 500 });
+        this.enqueueMutations(mutations, this.shadowLane);
       });
     }
 
@@ -435,19 +453,12 @@ class VideoMutationObserver {
   stop() {
     this.stopped = true;
 
-    if (this.idleCallbackScheduled) {
-      if (
-        typeof cancelIdleCallback === 'function' &&
-        this.idleCallbackId !== null &&
-        this.idleCallbackId !== undefined
-      ) {
-        cancelIdleCallback(this.idleCallbackId);
+    for (const lane of [this.documentLane, this.shadowLane]) {
+      if (lane.idleCallbackId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(lane.idleCallbackId);
       }
-      this.idleCallbackScheduled = false;
-      this.idleCallbackId = null;
+      this.resetLane(lane);
     }
-    this.pendingMutations = [];
-    this.mutationQueueOverflowed = false;
 
     if (this.observer) {
       this.observer.disconnect();

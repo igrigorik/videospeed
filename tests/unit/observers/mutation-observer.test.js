@@ -383,14 +383,14 @@ describe('MutationObserver', () => {
         observer.start(document);
         document.body.appendChild(node);
         await delivered();
-        expect(observer.pendingMutations.length).toBeGreaterThan(0);
+        expect(observer.documentLane.pending.length).toBeGreaterThan(0);
 
         observer.stop();
 
         expect(cancelIdleCallback).toHaveBeenCalledTimes(1);
         expect(cancelIdleCallback).toHaveBeenCalledWith(1);
-        expect(observer.pendingMutations).toEqual([]);
-        expect(observer.idleCallbackScheduled).toBe(false);
+        expect(observer.documentLane.pending).toEqual([]);
+        expect(observer.documentLane.idleCallbackId).toBe(null);
       } finally {
         node.remove();
       }
@@ -453,12 +453,62 @@ describe('MutationObserver', () => {
 
         expect(onVideoFound).toHaveBeenCalledTimes(2);
         expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([videoA, videoB]);
-        expect(observer.pendingMutations).toEqual([]);
+        expect(observer.documentLane.pending).toEqual([]);
       } finally {
         observer.stop();
         div.remove();
         videoA.remove();
         videoB.remove();
+      }
+    });
+
+    it('keeps document and shadow batches in separate lanes, each with its own timing', async () => {
+      const onVideoFound = vi.fn();
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        () => {}
+      );
+      const requests = [];
+      vi.stubGlobal('requestIdleCallback', (callback, options) => {
+        if (new Error().stack.includes('mutation-observer.js')) {
+          requests.push({ callback, options });
+          return requests.length;
+        }
+        return undefined;
+      });
+      const host = document.createElement('div');
+      const shadowRoot = host.attachShadow({ mode: 'open' });
+      document.body.appendChild(host);
+      const shadowVideo = document.createElement('video');
+      const documentVideo = document.createElement('video');
+
+      try {
+        observer.observeShadowRoot(shadowRoot);
+        observer.start(document);
+
+        // Shadow batch first: a shared callback would hand its forced
+        // timeout to the document batch that follows.
+        shadowRoot.appendChild(shadowVideo);
+        await delivered();
+        document.body.appendChild(documentVideo);
+        await delivered();
+        shadowRoot.appendChild(document.createElement('span'));
+        document.body.appendChild(document.createElement('span')).remove();
+        await delivered();
+
+        // One pending callback per lane, however many deliveries.
+        expect(requests.map(({ options }) => options)).toEqual([{ timeout: 500 }, undefined]);
+
+        // The document lane's callback processes only document records.
+        requests[1].callback();
+        expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([documentVideo]);
+        requests[0].callback();
+        expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([documentVideo, shadowVideo]);
+      } finally {
+        observer.stop();
+        host.remove();
+        documentVideo.remove();
       }
     });
 
@@ -506,24 +556,24 @@ describe('MutationObserver', () => {
         }));
         observer.enqueueMutations(fakeBatch);
         expect(idle.queued).toHaveLength(1);
-        expect(observer.pendingMutations).toHaveLength(600);
-        expect(observer.mutationQueueOverflowed).toBe(false);
+        expect(observer.documentLane.pending).toHaveLength(600);
+        expect(observer.documentLane.overflowed).toBe(false);
 
         observer.enqueueMutations(fakeBatch);
         // Buffer is dropped immediately so detached nodes are not retained in memory.
         expect(idle.queued).toHaveLength(1);
-        expect(observer.pendingMutations).toEqual([]);
-        expect(observer.mutationQueueOverflowed).toBe(true);
+        expect(observer.documentLane.pending).toEqual([]);
+        expect(observer.documentLane.overflowed).toBe(true);
 
         // Further deliveries stay O(1) while overflowed.
         observer.enqueueMutations(fakeBatch);
         expect(idle.queued).toHaveLength(1);
-        expect(observer.pendingMutations).toEqual([]);
+        expect(observer.documentLane.pending).toEqual([]);
 
         // When idle finally arrives, recovery reconciles tracked controllers and rescans.
         idle.drain();
 
-        expect(observer.mutationQueueOverflowed).toBe(false);
+        expect(observer.documentLane.overflowed).toBe(false);
         expect(onRescanNeeded).toHaveBeenCalledTimes(1);
         expect(onVideoRemoved).toHaveBeenCalledTimes(1);
         expect(onVideoRemoved).toHaveBeenCalledWith(detachedVideo);
