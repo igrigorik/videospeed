@@ -4,6 +4,14 @@
 
 window.VSC = window.VSC || {};
 
+// Cap buffered MutationRecords while waiting for an idle callback. In a
+// backgrounded or continuously busy tab Chrome suppresses requestIdleCallback
+// indefinitely while MutationObserver still fires, so an unbounded queue
+// would pin every MutationRecord and its detached DOM subtrees in memory.
+// Past this limit the buffer is dropped and idle recovery falls back to a
+// full deep scan plus tracked-media reconciliation.
+const MAX_PENDING_MUTATIONS = 1000;
+
 class VideoMutationObserver {
   constructor(config, onVideoFound, onVideoRemoved, mediaObserver, onRescanNeeded = () => {}) {
     this.config = config;
@@ -12,7 +20,8 @@ class VideoMutationObserver {
     this.mediaObserver = mediaObserver;
     // Asks the owner for a deep scan (docs/media-discovery.md) when shadow
     // roots or media may have appeared without a mutation this class can
-    // walk cheaply: a late custom element definition, a replaced <html>.
+    // walk cheaply: a late custom element definition, a replaced <html>, or
+    // a mutation buffer that overflowed while idle callbacks were suppressed.
     this.onRescanNeeded = onRescanNeeded;
     this.observer = null;
     // Set by stop(). Disconnecting an observer does not recall a batch it
@@ -22,6 +31,15 @@ class VideoMutationObserver {
     // never restarted (re-enabling takes effect on reload), so a flag is
     // enough and no generation counter is needed.
     this.stopped = false;
+
+    // One lane per observer, each with its own buffer and at most one pending
+    // requestIdleCallback. The lanes are separate because their timing differs
+    // on purpose: document batches wait for a truly idle browser (no forced
+    // timeout, so we never touch the page during a site's post-load init),
+    // while shadow-root batches are bounded at 500 ms. A shared callback would
+    // hand whichever lane scheduled first's timing to the other.
+    this.documentLane = this.createLane();
+    this.shadowLane = this.createLane({ timeout: 500 });
 
     // Discovery contract (docs/media-discovery.md): every open shadow root is
     // watched from the moment it is known. One observer serves all of them;
@@ -44,9 +62,7 @@ class VideoMutationObserver {
       // Process mutations when the browser is genuinely idle — no forced timeout.
       // Sites do async post-load init that's sensitive to DOM insertions; a
       // forced timeout can fire during that window.
-      requestIdleCallback(() => {
-        this.processMutations(mutations);
-      });
+      this.enqueueMutations(mutations, this.documentLane);
     });
 
     const observerOptions = {
@@ -57,6 +73,105 @@ class VideoMutationObserver {
 
     this.observer.observe(document, observerOptions);
     window.VSC.logger.debug('Video mutation observer started');
+  }
+
+  /**
+   * @param {IdleRequestOptions} [idleOptions] - requestIdleCallback options for this lane
+   * @returns {{pending: Array<MutationRecord>, overflowed: boolean, idleCallbackId: number|null, idleOptions: IdleRequestOptions|undefined}}
+   * @private
+   */
+  createLane(idleOptions) {
+    return { pending: [], overflowed: false, idleCallbackId: null, idleOptions };
+  }
+
+  /**
+   * Coalesce a lane's mutation batches behind its single pending
+   * requestIdleCallback, dropping the buffer and falling back to a full
+   * rescan if mutations pile up past MAX_PENDING_MUTATIONS while idle
+   * callbacks are throttled.
+   * @param {Array<MutationRecord>} mutations - Delivered mutation batch
+   * @param {Object} [lane] - Lane the batch belongs to
+   * @private
+   */
+  enqueueMutations(mutations, lane = this.documentLane) {
+    if (this.stopped || !mutations || mutations.length === 0) {
+      return;
+    }
+
+    if (!lane.overflowed) {
+      if (lane.pending.length + mutations.length > MAX_PENDING_MUTATIONS) {
+        lane.pending = [];
+        lane.overflowed = true;
+      } else {
+        for (let i = 0; i < mutations.length; i += 1) {
+          lane.pending.push(mutations[i]);
+        }
+      }
+    }
+
+    if (lane.idleCallbackId === null) {
+      const flush = () => this.flushLane(lane);
+      lane.idleCallbackId = lane.idleOptions
+        ? requestIdleCallback(flush, lane.idleOptions)
+        : requestIdleCallback(flush);
+    }
+  }
+
+  /**
+   * Drain a lane's coalesced mutations, or recover from its buffer overflow.
+   * @param {Object} lane - Lane whose idle callback fired
+   * @private
+   */
+  flushLane(lane) {
+    const { overflowed, pending } = lane;
+    this.resetLane(lane);
+
+    if (this.stopped) {
+      return;
+    }
+
+    if (overflowed) {
+      this.reconcileTrackedMedia();
+      this.onRescanNeeded();
+      return;
+    }
+
+    this.processMutations(pending);
+  }
+
+  /**
+   * @param {Object} lane - Lane to empty
+   * @private
+   */
+  resetLane(lane) {
+    lane.pending = [];
+    lane.overflowed = false;
+    lane.idleCallbackId = null;
+  }
+
+  /**
+   * Reconcile already-tracked media after a mutation buffer overflow: remove
+   * controllers for media that disconnected while updates were dropped, and
+   * refresh visibility on media that remained connected.
+   * @private
+   */
+  reconcileTrackedMedia() {
+    const controllers = window.VSC.stateManager?.controllers;
+    if (!controllers) {
+      return;
+    }
+
+    for (const info of Array.from(controllers.values())) {
+      const media = info.controller?.video || info.element;
+      if (!media) {
+        continue;
+      }
+      if (!media.isConnected) {
+        this.onVideoRemoved(media);
+      } else {
+        this.recheckVideoElement(media);
+      }
+    }
   }
 
   /**
@@ -279,12 +394,7 @@ class VideoMutationObserver {
 
     if (!this.shadowObserver) {
       this.shadowObserver = new MutationObserver((mutations) => {
-        requestIdleCallback(
-          () => {
-            this.processMutations(mutations);
-          },
-          { timeout: 500 }
-        );
+        this.enqueueMutations(mutations, this.shadowLane);
       });
     }
 
@@ -342,6 +452,13 @@ class VideoMutationObserver {
    */
   stop() {
     this.stopped = true;
+
+    for (const lane of [this.documentLane, this.shadowLane]) {
+      if (lane.idleCallbackId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(lane.idleCallbackId);
+      }
+      this.resetLane(lane);
+    }
 
     if (this.observer) {
       this.observer.disconnect();

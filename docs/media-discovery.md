@@ -22,8 +22,9 @@ A deep scan is idempotent. Media that already has a controller is skipped and wa
 ## Scheduling
 
 - **Reading and writing are scheduled differently.** The deep scan only reads. Inserting a controller is a DOM mutation and waits for an idle period (`requestIdleCallback`), like every other attachment path, so it does not land in a page framework's post-load work.
+- **Mutation delivery is coalesced and bounded.** The document observer and the shadow-root observer each keep at most one pending `requestIdleCallback`, in separate lanes so neither inherits the other's timing: document batches wait for a truly idle browser, shadow-root batches are bounded at 500 ms. While idle callbacks are suppressed (for example in a backgrounded or continuously active tab), each lane buffers at most `MAX_PENDING_MUTATIONS` (1,000) `MutationRecord`s; beyond that limit the buffer is dropped so detached DOM subtrees are not retained, and the pending idle callback recovers by reconciling tracked controllers and requesting a deep scan.
 - **The deep scan runs as one background-priority task** (`scheduler.postTask`) and gives the page a turn after each slice. `scheduler.yield()` inside that task inherits the background priority; called on its own it would resume ahead of the page's queued tasks.
-- **`DEEP_SCAN_SLICE_MS` (4 ms) bounds the length of our own task.** It keeps each slice well inside a 16 ms frame. It is the only constant in discovery and is not an assumption about page timing.
+- **`DEEP_SCAN_SLICE_MS` (4 ms) bounds the length of our own task.** It keeps each slice well inside a 16 ms frame and is not an assumption about page timing.
 - **Cost is linear in elements for the scan and in mutations for watching**, not in the number of watched roots. Measured in Chrome on synthetic pages: 15,000 elements with 1,000 shadow roots take about 6 ms; 750,000 elements with 50,000 roots finish in slices of at most 8 ms with no missed frame.
 
 ## Ownership
@@ -34,7 +35,7 @@ A deep scan is idempotent. Media that already has a controller is skipped and wa
 
 ## Teardown
 
-After `VideoMutationObserver.stop()` nothing is watched, subscribed to or processed. That includes a batch an observer delivered before the stop and that is still waiting for an idle period: it is dropped when it runs. Disconnecting an observer does not recall such a batch, so the stop is recorded and checked wherever watching could resume.
+After `VideoMutationObserver.stop()` nothing is watched, subscribed to or processed. `stop()` cancels the pending idle callback and drops any buffered mutation records immediately, and the stop flag is also checked wherever watching or processing could resume.
 
 ## Known limits
 
@@ -44,10 +45,10 @@ After `VideoMutationObserver.stop()` nothing is watched, subscribed to or proces
 
 ## Verification map
 
-| Layer                 | What it checks                                                                                                                              | Command                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices                                          | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
-| Watching, definitions | One shared shadow observer; `whenDefined` subscriptions by name; rescan on a replaced `<html>`; nothing watched or processed after `stop()` | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
-| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                                                         | `npx vitest run tests/unit/content/inject.test.js`              |
-| Scheduling            | Background priority, yield fallbacks                                                                                                        | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
-| Browser E2E           | The shadow-DOM and replaced-`<html>` rows of the table above in real Chrome, plus the late-`attachShadow` limit                             | `npm run build && node tests/e2e/run-e2e.js discovery`          |
+| Layer                 | What it checks                                                                                                                                                                | Command                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Deep scan             | Reporting of media, roots and undefined elements; slicing, abandonment, DOM changes between slices                                                                            | `npx vitest run tests/unit/observers/deep-scan.test.js`         |
+| Watching, definitions | One shared shadow observer; coalesced and bounded idle queue; `whenDefined` subscriptions by name; rescan on a replaced `<html>`; nothing watched or processed after `stop()` | `npx vitest run tests/unit/observers/mutation-observer.test.js` |
+| Orchestration         | Deep scan always follows the light scan; request folding; idle attachment; teardown                                                                                           | `npx vitest run tests/unit/content/inject.test.js`              |
+| Scheduling            | Background priority, yield fallbacks                                                                                                                                          | `npx vitest run tests/unit/utils/background-scheduling.test.js` |
+| Browser E2E           | The shadow-DOM and replaced-`<html>` rows of the table above in real Chrome, plus the late-`attachShadow` limit                                                               | `npm run build && node tests/e2e/run-e2e.js discovery`          |

@@ -360,6 +360,242 @@ describe('MutationObserver', () => {
         whenDefined.mockRestore();
       }
     });
+
+    it('cancels the pending idle callback and clears buffered mutations on stop()', async () => {
+      let nextId = 1;
+      const cancelIdleCallback = vi.fn();
+      vi.stubGlobal('requestIdleCallback', () => {
+        if (new Error().stack.includes('mutation-observer.js')) {
+          return nextId++;
+        }
+        return undefined;
+      });
+      vi.stubGlobal('cancelIdleCallback', cancelIdleCallback);
+
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        () => {},
+        () => {}
+      );
+      const node = document.createElement('div');
+
+      try {
+        observer.start(document);
+        document.body.appendChild(node);
+        await delivered();
+        expect(observer.documentLane.pending.length).toBeGreaterThan(0);
+
+        observer.stop();
+
+        expect(cancelIdleCallback).toHaveBeenCalledTimes(1);
+        expect(cancelIdleCallback).toHaveBeenCalledWith(1);
+        expect(observer.documentLane.pending).toEqual([]);
+        expect(observer.documentLane.idleCallbackId).toBe(null);
+      } finally {
+        node.remove();
+      }
+    });
+  });
+
+  describe('idle callback coalescing and bounded queue', () => {
+    function holdIdleCallbacks() {
+      const queued = [];
+      let nextId = 1;
+      vi.stubGlobal('requestIdleCallback', (callback) => {
+        if (new Error().stack.includes('mutation-observer.js')) {
+          queued.push(callback);
+          return nextId++;
+        }
+        return undefined;
+      });
+      return {
+        queued,
+        drain: () => queued.splice(0).forEach((callback) => callback()),
+      };
+    }
+
+    const delivered = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('coalesces multiple mutation deliveries behind a single pending requestIdleCallback', async () => {
+      const onVideoFound = vi.fn();
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        () => {}
+      );
+      const idle = holdIdleCallbacks();
+      const div = document.createElement('div');
+      const videoA = document.createElement('video');
+      const videoB = document.createElement('video');
+
+      try {
+        observer.start(document);
+
+        document.body.appendChild(div);
+        await delivered();
+        div.className = 'tick-1';
+        await delivered();
+        div.className = 'tick-2';
+        await delivered();
+        document.body.appendChild(videoA);
+        await delivered();
+        document.body.appendChild(videoB);
+        await delivered();
+
+        // Five separate MutationObserver deliveries schedule only one idle callback.
+        expect(idle.queued).toHaveLength(1);
+
+        idle.drain();
+
+        expect(onVideoFound).toHaveBeenCalledTimes(2);
+        expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([videoA, videoB]);
+        expect(observer.documentLane.pending).toEqual([]);
+      } finally {
+        observer.stop();
+        div.remove();
+        videoA.remove();
+        videoB.remove();
+      }
+    });
+
+    it('keeps document and shadow batches in separate lanes, each with its own timing', async () => {
+      const onVideoFound = vi.fn();
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        () => {}
+      );
+      const requests = [];
+      vi.stubGlobal('requestIdleCallback', (callback, options) => {
+        if (new Error().stack.includes('mutation-observer.js')) {
+          requests.push({ callback, options });
+          return requests.length;
+        }
+        return undefined;
+      });
+      const host = document.createElement('div');
+      const shadowRoot = host.attachShadow({ mode: 'open' });
+      document.body.appendChild(host);
+      const shadowVideo = document.createElement('video');
+      const documentVideo = document.createElement('video');
+
+      try {
+        observer.observeShadowRoot(shadowRoot);
+        observer.start(document);
+
+        // Shadow batch first: a shared callback would hand its forced
+        // timeout to the document batch that follows.
+        shadowRoot.appendChild(shadowVideo);
+        await delivered();
+        document.body.appendChild(documentVideo);
+        await delivered();
+        shadowRoot.appendChild(document.createElement('span'));
+        document.body.appendChild(document.createElement('span')).remove();
+        await delivered();
+
+        // One pending callback per lane, however many deliveries.
+        expect(requests.map(({ options }) => options)).toEqual([{ timeout: 500 }, undefined]);
+
+        // The document lane's callback processes only document records.
+        requests[1].callback();
+        expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([documentVideo]);
+        requests[0].callback();
+        expect(onVideoFound.mock.calls.map(([v]) => v)).toEqual([documentVideo, shadowVideo]);
+      } finally {
+        observer.stop();
+        host.remove();
+        documentVideo.remove();
+      }
+    });
+
+    it('drops buffered records on overflow and recovers via rescan and tracked-media reconciliation', async () => {
+      const onVideoFound = vi.fn();
+      const onVideoRemoved = vi.fn();
+      const onRescanNeeded = vi.fn();
+      const mediaObserver = { isValidMediaElement: vi.fn(() => true) };
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        onVideoFound,
+        onVideoRemoved,
+        mediaObserver,
+        onRescanNeeded
+      );
+      const idle = holdIdleCallbacks();
+
+      // Track two existing controlled videos: one stays connected, one disconnects.
+      const connectedVideo = document.createElement('video');
+      connectedVideo.vsc = { updateVisibility: vi.fn(), remove: vi.fn() };
+      document.body.appendChild(connectedVideo);
+
+      const detachedVideo = document.createElement('video');
+      detachedVideo.vsc = { updateVisibility: vi.fn(), remove: vi.fn() };
+
+      const stateManager = window.VSC.stateManager;
+      stateManager.registerController({
+        controllerId: 'overflow-connected',
+        video: connectedVideo,
+      });
+      stateManager.registerController({
+        controllerId: 'overflow-detached',
+        video: detachedVideo,
+      });
+
+      const target = document.createElement('div');
+      document.body.appendChild(target);
+
+      try {
+        // Simulate sustained mutations exceeding MAX_PENDING_MUTATIONS (1000) while idle is held.
+        const fakeBatch = Array.from({ length: 600 }, () => ({
+          type: 'attributes',
+          attributeName: 'class',
+          target,
+        }));
+        observer.enqueueMutations(fakeBatch);
+        expect(idle.queued).toHaveLength(1);
+        expect(observer.documentLane.pending).toHaveLength(600);
+        expect(observer.documentLane.overflowed).toBe(false);
+
+        observer.enqueueMutations(fakeBatch);
+        // Buffer is dropped immediately so detached nodes are not retained in memory.
+        expect(idle.queued).toHaveLength(1);
+        expect(observer.documentLane.pending).toEqual([]);
+        expect(observer.documentLane.overflowed).toBe(true);
+
+        // Further deliveries stay O(1) while overflowed.
+        observer.enqueueMutations(fakeBatch);
+        expect(idle.queued).toHaveLength(1);
+        expect(observer.documentLane.pending).toEqual([]);
+
+        // When idle finally arrives, recovery reconciles tracked controllers and rescans.
+        idle.drain();
+
+        expect(observer.documentLane.overflowed).toBe(false);
+        expect(onRescanNeeded).toHaveBeenCalledTimes(1);
+        expect(onVideoRemoved).toHaveBeenCalledTimes(1);
+        expect(onVideoRemoved).toHaveBeenCalledWith(detachedVideo);
+        expect(connectedVideo.vsc.updateVisibility).toHaveBeenCalledTimes(1);
+
+        // Normal coalesced processing resumes after recovery.
+        const lateVideo = document.createElement('video');
+        observer.enqueueMutations([
+          { type: 'childList', addedNodes: [lateVideo], removedNodes: [], target: document.body },
+        ]);
+        expect(idle.queued).toHaveLength(1);
+        idle.drain();
+        expect(onVideoFound).toHaveBeenCalledTimes(1);
+        expect(onVideoFound).toHaveBeenCalledWith(lateVideo, document.body);
+      } finally {
+        observer.stop();
+        stateManager.unregisterController('overflow-connected');
+        stateManager.unregisterController('overflow-detached');
+        connectedVideo.remove();
+        target.remove();
+      }
+    });
   });
 
   it('watches every shadow root through one shared observer, once each', () => {
