@@ -43,7 +43,7 @@
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.3",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "puppeteer": "^25.19.0",
     "vitest": "^5.1.2"
   },
