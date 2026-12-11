@@ -68,3 +68,38 @@ jobs:
       - run: npm run lint
       - run: npm run build:release
       - run: npm test
+
+  # Merge Dependabot's patch and minor npm bumps once both jobs above pass, so
+  # only majors and Action bumps wait for a human. Everything npm installs here
+  # is dev tooling; none of it ships in the extension, so CI is the whole risk
+  # surface. Puppeteer is excluded because its minors swap the bundled Chrome,
+  # which CI does not exercise (PUPPETEER_SKIP_DOWNLOAD).
+  dependabot-merge:
+    name: Merge Dependabot patch/minor
+    needs: [build-and-test, windows-scripts]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v2
+
+      # Merge through the REST API, not `gh pr merge --auto`: no repo setting
+      # or branch protection needed, and the `sha` guard refuses the merge if
+      # the branch moved after CI ran.
+      - if: >-
+          steps.meta.outputs.package-ecosystem == 'npm_and_yarn' &&
+          (steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+           steps.meta.outputs.update-type == 'version-update:semver-minor') &&
+          !contains(steps.meta.outputs.dependency-names, 'puppeteer')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"
