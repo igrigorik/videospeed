@@ -1,0 +1,66 @@
+name: Dependabot merge
+
+# One policy for every Dependabot PR, security fixes included: once the PR has
+# been open 7 days and CI is green on its head, merge it. Dependabot's cooldown
+# only delays version updates; security updates open as soon as an advisory is
+# published. Measuring PR age here gives every update the same week for a bad
+# release to be caught and pulled before it lands.
+#
+# Left for review: major bumps, puppeteer and esbuild (see dependabot.yml), and
+# any PR whose title doesn't show its versions, so we can't tell the bump size.
+#
+# Runs on a schedule from the default branch and never checks out or installs
+# PR code, so the write token never comes near the updated packages.
+
+on:
+  schedule:
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_AGE_DAYS: 7
+          CI_CHECKS: 'Lint, Build, Test (22.x)|npm scripts on Windows'
+        run: |
+          export CUTOFF=$(date -u -d "-${MIN_AGE_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+
+          # Old enough, from Dependabot in this repo, not held back by name, and
+          # the bump is known to be patch or minor. The group PR's title has no
+          # versions, but the group only takes patch/minor (dependabot.yml).
+          # A 0.x minor counts as major, matching semver.
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '
+            .[]
+            | select(.user.login == "dependabot[bot]")
+            | select(.head.repo.full_name == .base.repo.full_name)
+            | select(.created_at <= env.CUTOFF)
+            | select(.title | test("puppeteer|esbuild") | not)
+            | select(
+                (.title | test("the routine-development group")) or
+                (.title | capture("from (?<a>[0-9]+)\\.(?<a2>[0-9]+)\\S* to (?<b>[0-9]+)\\.(?<b2>[0-9]+)")
+                  | .a == .b and (.a != "0" or .a2 == .b2))
+              )
+            | "\(.number) \(.head.sha)"' |
+          while read -r pr sha; do
+            # Every check on the head must be done and passing, and both CI jobs
+            # must be among them.
+            green=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" --jq '
+              [.check_runs[] | select(.status != "completed" or (.conclusion | IN("success", "skipped", "neutral") | not))] as $bad
+              | [.check_runs[] | select((.name | IN(env.CI_CHECKS | split("|")[])) and .conclusion == "success")] as $ci_ok
+              | ($bad | length) == 0 and ($ci_ok | length) >= 2')
+            if [ "$green" != "true" ]; then
+              echo "#$pr: CI not green on $sha, leaving it"
+              continue
+            fi
+            # `sha` makes the merge fail if the branch moved since CI ran.
+            echo "#$pr: merging $sha"
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f merge_method=squash -f sha="$sha" --silent \
+              || echo "#$pr: merge refused, leaving it"
+          done

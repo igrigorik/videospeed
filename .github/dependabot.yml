@@ -7,17 +7,21 @@ updates:
       day: monday
       time: '09:00'
       timezone: America/Los_Angeles
+    # Keep versions younger than a week out of the PRs. The auto-merge job
+    # adds its own week of PR age on top (dependabot-merge.yml).
     cooldown:
-      semver-patch-days: 3
-      semver-minor-days: 7
-      semver-major-days: 14
+      default-days: 7
     groups:
       routine-development:
         patterns:
           - '*'
-        # Puppeteer minor releases roll bundled Chrome and need isolated E2E review.
+        # Kept out of the group so they arrive as their own PRs, which the
+        # auto-merge job leaves for review. Puppeteer minors roll the bundled
+        # Chrome, which CI never downloads. esbuild is 0.x, so its minors are
+        # its breaking releases, and it writes the shipped bundle.
         exclude-patterns:
           - puppeteer
+          - esbuild
         dependency-type: development
         update-types:
           - patch
