@@ -39,7 +39,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "fs-extra": "^11.4.1",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.3",
