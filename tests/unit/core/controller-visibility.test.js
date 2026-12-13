@@ -192,9 +192,23 @@ describe('ControllerVisibility pure policy', () => {
     expect(audio.flash).toBe(V().FLASH.PERSISTENT);
   });
 
-  it('blocks new flash under startHidden or explicit HIDE without retroactive cancellation', () => {
-    const startHidden = V().createState({ startHidden: true, automaticHidden: true });
-    expect(V().step(startHidden, { type: V().EVENTS.FLASH_REQUEST })).toEqual(startHidden);
+  it('blocks new audio flash under startHidden, and any flash under explicit HIDE, without retroactive cancellation', () => {
+    const startHiddenAudio = V().createState({
+      startHidden: true,
+      automaticHidden: true,
+      mediaType: V().MEDIA_TYPES.AUDIO,
+    });
+    expect(V().step(startHiddenAudio, { type: V().EVENTS.FLASH_REQUEST })).toEqual(
+      startHiddenAudio
+    );
+
+    // A timed video flash is feedback, not a preference override: it is
+    // allowed under startHidden and leaves the automatic layer untouched.
+    const startHiddenVideo = V().createState({ startHidden: true, automaticHidden: true });
+    const flashed = V().step(startHiddenVideo, { type: V().EVENTS.FLASH_REQUEST });
+    expect(flashed.flash).toBe(V().FLASH.TIMED_ARMED);
+    expect(flashed.automaticHidden).toBe(true);
+    expect(V().isVisible(flashed)).toBe(true);
 
     const hidden = V().createState({ override: V().OVERRIDES.HIDE });
     expect(V().step(hidden, { type: V().EVENTS.FLASH_REQUEST })).toEqual(hidden);

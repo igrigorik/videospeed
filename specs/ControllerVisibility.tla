@@ -78,7 +78,10 @@ ToggleTarget(i) ==
 
 FlashTarget(i) == IF IsAudio(i) THEN Persistent ELSE TimedArmed
 
-FlashAllowed(i) == attached[i] /\ ~startHidden /\ overrideMode[i] # Hide
+\* startHidden blocks only the untimed audio flash; a timed video flash
+\* returns to hidden by itself, so it is feedback, not a preference override.
+FlashAllowed(i) ==
+  attached[i] /\ overrideMode[i] # Hide /\ ~(startHidden /\ IsAudio(i))
 
 TypeOK ==
   /\ attached \in [Controllers -> BOOLEAN]
@@ -157,8 +160,9 @@ StopTimerRefresh(i) ==
 
 (***************************************************************************)
 (* Automatic and environment-owned inputs. None may rewrite explicit user  *)
-(* intent or flash state. startHidden blocks future automatic-show and flash *)
-(* events but, matching production, changing it does not retroactively hide *)
+(* intent or flash state. startHidden blocks future automatic-show and     *)
+(* audio flash events (a video flash is timed and still allowed) but,       *)
+(* matching production, changing it does not retroactively hide           *)
 (* an existing controller or cancel an existing flash.                     *)
 (***************************************************************************)
 AutomaticHide(i) ==

@@ -373,19 +373,20 @@ class ActionHandler {
   flashController(controller, duration) {
     const visibility = window.VSC.ControllerVisibility;
     const override = visibility.normalizeOverride(controller.dataset.vscVisibility);
+    const isAudioController = this.isAudioController(controller);
     if (
       !visibility.allowsFlash({
         attached: true,
         startHidden: this.config.settings.startHidden,
         override,
+        mediaType: isAudioController ? visibility.MEDIA_TYPES.AUDIO : visibility.MEDIA_TYPES.VIDEO,
       })
     ) {
-      const reason = this.config.settings.startHidden ? 'startHidden preference' : 'user hide';
+      const reason =
+        override === visibility.OVERRIDES.HIDE ? 'user hide' : 'startHidden audio controller';
       window.VSC.logger.debug(`flashController skipped: ${reason}`);
       return;
     }
-
-    const isAudioController = this.isAudioController(controller);
 
     // Always clear any existing timer first (timer invariant: one per controller)
     if (controller.flashTimer !== undefined) {

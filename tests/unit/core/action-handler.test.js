@@ -381,7 +381,7 @@ describe('ActionHandler', () => {
 
   // --- flashController visibility rules ---
 
-  it('flashController: startHidden=true → never flashes, even after V toggle', async () => {
+  it('flashController: startHidden=true → video flashes briefly, then returns to hidden', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
     config.settings.startHidden = true;
@@ -391,12 +391,32 @@ describe('ActionHandler', () => {
     const video = createTestVideoWithController(config, actionHandler);
     const controller = video.vsc.div;
 
-    // Before any V toggle
-    actionHandler.flashController(controller);
-    expect(controller.classList.contains('vsc-show')).toBe(false);
+    // Fake timers only after async setup: config.load() awaits real timers.
+    vi.useFakeTimers();
+    try {
+      actionHandler.flashController(controller);
+      expect(controller.classList.contains('vsc-show')).toBe(true);
+      expect(controller.classList.contains('vsc-hidden')).toBe(true);
 
-    // After user presses V (explicitly shows the controller)
-    controller.dataset.vscVisibility = 'show';
+      vi.advanceTimersByTime(2000);
+      expect(controller.classList.contains('vsc-show')).toBe(false);
+      expect(controller.classList.contains('vsc-hidden')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flashController: startHidden=true → audio never flashes (flash would be persistent)', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+    config.settings.startHidden = true;
+
+    const eventManager = new window.VSC.EventManager(config, null);
+    const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+    const video = createTestVideoWithController(config, actionHandler);
+    const controller = video.vsc.div;
+    actionHandler.isAudioController = () => true;
+
     actionHandler.flashController(controller);
     expect(controller.classList.contains('vsc-show')).toBe(false);
   });

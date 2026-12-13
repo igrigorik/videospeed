@@ -117,16 +117,25 @@ class ControllerVisibility {
   }
 
   /**
-   * startHidden and explicit HIDE are the only policy-level flash blockers.
+   * Explicit HIDE blocks every flash. startHidden blocks only audio flash.
+   *
+   * startHidden means "hidden until I need it", not "never visible": a video
+   * flash is timed, so a speed change shows the new rate briefly and the
+   * controller returns to hidden on its own. An audio flash is PERSISTENT (no
+   * timer), so allowing it under startHidden would leave the controller
+   * pinned visible after one speed change, inverting the preference.
+   * Users who want no feedback at all on a video use V (explicit HIDE).
+   *
    * Source/automatic/site hiding remains render-layer state so a flash can
    * provide feedback without corrupting AUTO.
-   * @param {Object} input
+   * @param {Object} input - {attached, startHidden, override, mediaType}
    * @returns {boolean}
    */
   static allowsFlash(input) {
+    const isAudio = input?.mediaType === this.MEDIA_TYPES.AUDIO;
     return (
       input?.attached !== false &&
-      !input?.startHidden &&
+      !(input?.startHidden && isAudio) &&
       this.normalizeOverride(input?.override) !== this.OVERRIDES.HIDE
     );
   }

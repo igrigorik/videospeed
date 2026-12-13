@@ -32,7 +32,9 @@ Explicit `SHOW` / `HIDE` intent persists for the lifetime of its controller. Per
 | Preference         | `startHidden`     | `startHidden`        | live settings value consulted by future automatic-show and flash events   |
 | Media kind         | `mediaType`       | `AudioControllers`   | media tag name                                                            |
 
-`startHidden` initializes the automatic layer but is not itself a permanent hard-hide bit. A live change to `startHidden` is non-retroactive: it does not immediately rewrite an existing controller or cancel an active flash. It blocks future automatic-show and flash requests until disabled.
+`startHidden` initializes the automatic layer but is not itself a permanent hard-hide bit. A live change to `startHidden` is non-retroactive: it does not immediately rewrite an existing controller or cancel an active flash. It blocks future automatic-show and audio flash requests until disabled.
+
+`startHidden` means "hidden until I need it", not "never visible". A video flash is timed, so a speed change under `startHidden` shows the new rate for ~2s and the controller then returns to hidden by itself; the preference is never inverted. An audio flash is `PERSISTENT`, so allowing it would pin the controller visible after one speed change; `startHidden` therefore still blocks it. A user who wants no feedback at all on a video uses explicit `HIDE`. Only speed changes and the explicit `blink` action request a flash; seek, frame-step, pause, and volume never do (#1340).
 
 ## Render precedence
 
@@ -78,7 +80,7 @@ Keyboard and popup display actions broadcast to every attached controller. Each 
 - Source, site-autohide, and external-host changes affect only their own rendering layer.
 - A permitted video feedback request enters `TIMED_ARMED`; timer progress enters `TIMED_DUE`; expiry returns to `NONE`. A repeated request re-arms the timer.
 - A permitted audio feedback request enters `PERSISTENT`. It has no timer and lasts until a display toggle or release.
-- `startHidden` and explicit `HIDE` block new feedback requests. Existing feedback survives a later live `startHidden=true` setting change and still expires normally.
+- Explicit `HIDE` blocks new feedback requests; `startHidden` blocks new audio (persistent) feedback requests only. Existing feedback survives a later live `startHidden=true` setting change and still expires normally.
 - Release clears override and feedback atomically for the abstract controller, cancels the production timer, removes StateManager membership, detaches `video.vsc`, and removes the host. Release is terminal for that controller identity; later control of the same media is a fresh controller initialized from current inputs.
 
 ## Formal model
