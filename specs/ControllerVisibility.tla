@@ -3,9 +3,10 @@
 (* Formal model of VSC's controller-visibility contract.                  *)
 (*                                                                         *)
 (* Visibility is per controller, but keyboard/popup display commands are   *)
-(* document-wide broadcasts. The model therefore uses two controllers: a   *)
-(* video (timed flash) and an audio element (persistent flash). It checks   *)
-(* both local non-interference and independent broadcast transitions.       *)
+(* document-wide broadcasts. The model therefore uses two controllers and   *)
+(* checks both local non-interference and independent broadcast            *)
+(* transitions. Video and audio controllers are not distinguished: every    *)
+(* flash is timed, so media kind is not a visibility input.                 *)
 (* The first toggle samples AUTO rendering; later toggles alternate explicit *)
 (* SHOW/HIDE intent, which remains manual until controller release.          *)
 (*                                                                         *)
@@ -14,6 +15,13 @@
 (*   external host hide / no source / FORCE_HIDE                            *)
 (*     > FORCE_SHOW / flash                                                 *)
 (*     > automatic media hide / site autohide                              *)
+(*                                                                         *)
+(* A flash is the acknowledgement of a speed the user set. Nothing else    *)
+(* requests one: speeds nobody asked for (lifecycle restores, page-driven  *)
+(* changes) update the badge without touching visibility, so they are not  *)
+(* events of this model at all. That is why startHidden does not gate a    *)
+(* flash: it is the resting state, and because every flash is timed the    *)
+(* controller provably returns to it.                                      *)
 (*                                                                         *)
 (* Timers use a bounded abstraction. TIMED_ARMED becomes TIMED_DUE, then    *)
 (* expires. Repeated flash requests re-arm it; weak fairness prevents an    *)
@@ -24,8 +32,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  Controllers,
-  AudioControllers
+  Controllers
 
 Auto == "AUTO"
 Show == "SHOW"
@@ -35,13 +42,9 @@ OverrideModes == {Auto, Show, Hide}
 NoFlash == "NO_FLASH"
 TimedArmed == "TIMED_ARMED"
 TimedDue == "TIMED_DUE"
-Persistent == "PERSISTENT"
-FlashModes == {NoFlash, TimedArmed, TimedDue, Persistent}
+FlashModes == {NoFlash, TimedArmed, TimedDue}
 
-ASSUME /\ Cardinality(Controllers) >= 2
-       /\ AudioControllers \subseteq Controllers
-       /\ AudioControllers # {}
-       /\ Controllers \ AudioControllers # {}
+ASSUME Cardinality(Controllers) >= 2
 
 VARIABLES
   attached,          \* [Controllers -> BOOLEAN]
@@ -50,17 +53,15 @@ VARIABLES
   noSource,          \* media cannot currently render useful controls
   siteAutohide,      \* environment-owned player autohide state
   hostHidden,        \* external CSS hides the light-DOM controller host
-  flashMode,          \* none, timed video flash, or persistent audio flash
+  flashMode,          \* none, or the two phases of the timed flash
   startHidden,        \* live document preference consulted by future events
-  timerRefreshEnabled \* auxiliary: environment may stop re-arming video timer
+  timerRefreshEnabled \* auxiliary: environment may stop re-arming the timer
 
 vars ==
   <<attached, overrideMode, automaticHidden, noSource, siteAutohide,
     hostHidden, flashMode, startHidden, timerRefreshEnabled>>
 
 Replace(f, i, value) == [j \in Controllers |-> IF j = i THEN value ELSE f[j]]
-
-IsAudio(i) == i \in AudioControllers
 
 HardHidden(i) ==
   ~attached[i] \/ hostHidden[i] \/ noSource[i] \/ overrideMode[i] = Hide
@@ -76,9 +77,11 @@ ToggleTarget(i) ==
     THEN IF Visible(i) THEN Hide ELSE Show
     ELSE IF overrideMode[i] = Show THEN Hide ELSE Show
 
-FlashTarget(i) == IF IsAudio(i) THEN Persistent ELSE TimedArmed
-
-FlashAllowed(i) == attached[i] /\ ~startHidden /\ overrideMode[i] # Hide
+\* Explicit HIDE is the only thing that refuses the acknowledgement.
+\* startHidden, the automatic layer, site autohide and source state are
+\* deliberately absent: they decide the resting rendering, not whether the
+\* user's command is answered.
+FlashAllowed(i) == attached[i] /\ overrideMode[i] # Hide
 
 TypeOK ==
   /\ attached \in [Controllers -> BOOLEAN]
@@ -101,7 +104,7 @@ Init ==
   /\ siteAutohide \in [Controllers -> BOOLEAN]
   /\ hostHidden \in [Controllers -> BOOLEAN]
   /\ flashMode = [i \in Controllers |-> NoFlash]
-  /\ timerRefreshEnabled = [i \in Controllers |-> ~IsAudio(i)]
+  /\ timerRefreshEnabled = [i \in Controllers |-> TRUE]
 
 (***************************************************************************)
 (* User actions. ToggleOne models a targeted adapter action; ToggleAll is   *)
@@ -125,11 +128,13 @@ ToggleAll ==
   /\ UNCHANGED <<attached, automaticHidden, noSource, siteAutohide,
                  hostHidden, startHidden, timerRefreshEnabled>>
 
+\* A refused request changes nothing, so it is not a step: the action is
+\* simply not enabled. That keeps the admission rule observable as plain
+\* enabledness (FlashAvailableUnlessHidden) with no history variable.
 FlashAttempt(i) ==
-  /\ attached[i]
-  /\ IsAudio(i) \/ timerRefreshEnabled[i]
-  /\ flashMode' =
-       Replace(flashMode, i, IF FlashAllowed(i) THEN FlashTarget(i) ELSE flashMode[i])
+  /\ FlashAllowed(i)
+  /\ timerRefreshEnabled[i]
+  /\ flashMode' = Replace(flashMode, i, TimedArmed)
   /\ UNCHANGED <<attached, overrideMode, automaticHidden, noSource,
                  siteAutohide, hostHidden, startHidden, timerRefreshEnabled>>
 
@@ -149,7 +154,6 @@ FlashExpire(i) ==
 
 StopTimerRefresh(i) ==
   /\ attached[i]
-  /\ ~IsAudio(i)
   /\ timerRefreshEnabled[i]
   /\ timerRefreshEnabled' = Replace(timerRefreshEnabled, i, FALSE)
   /\ UNCHANGED <<attached, overrideMode, automaticHidden, noSource,
@@ -157,9 +161,9 @@ StopTimerRefresh(i) ==
 
 (***************************************************************************)
 (* Automatic and environment-owned inputs. None may rewrite explicit user  *)
-(* intent or flash state. startHidden blocks future automatic-show and flash *)
-(* events but, matching production, changing it does not retroactively hide *)
-(* an existing controller or cancel an existing flash.                     *)
+(* intent or flash state. startHidden blocks future automatic-show events  *)
+(* but, matching production, changing it does not retroactively hide an    *)
+(* existing controller or cancel an existing flash.                        *)
 (***************************************************************************)
 AutomaticHide(i) ==
   /\ attached[i]
@@ -255,8 +259,8 @@ Next ==
 Spec ==
   /\ Init
   /\ [][Next]_vars
-  /\ (\A i \in Controllers \ AudioControllers : WF_vars(TimerTick(i)))
-  /\ (\A i \in Controllers \ AudioControllers : WF_vars(FlashExpire(i)))
+  /\ (\A i \in Controllers : WF_vars(TimerTick(i)))
+  /\ (\A i \in Controllers : WF_vars(FlashExpire(i)))
 
 (***************************************************************************)
 (* State invariants. Render-precedence checks below are consistency lemmas  *)
@@ -264,17 +268,17 @@ Spec ==
 (* media, lifecycle, and non-interference properties. Real CSS is checked   *)
 (* by the Chrome matrix rather than represented as a second truth in TLA+.  *)
 (***************************************************************************)
-FlashMatchesMediaType ==
-  \A i \in Controllers :
-    IF IsAudio(i)
-      THEN flashMode[i] \in {NoFlash, Persistent}
-      ELSE flashMode[i] \in {NoFlash, TimedArmed, TimedDue}
-
 HideHasNoFlash ==
   \A i \in Controllers : overrideMode[i] = Hide => flashMode[i] = NoFlash
 
-AudioHasNoTimerRefresh ==
-  \A i \in AudioControllers : ~timerRefreshEnabled[i]
+\* The user's speed command can always be acknowledged unless they hid the
+\* controller themselves. In particular startHidden never refuses it. (The
+\* timerRefreshEnabled conjunct only excludes the auxiliary "no more
+\* requests" suffix used by the liveness properties.)
+FlashAvailableUnlessHidden ==
+  \A i \in Controllers :
+    attached[i] /\ timerRefreshEnabled[i] /\ overrideMode[i] # Hide
+      => ENABLED FlashAttempt(i)
 
 DetachedControllerIsInert ==
   \A i \in Controllers :
@@ -364,29 +368,44 @@ ManualIntentPersistsUntilRelease ==
         attached[i] /\ overrideMode[i] # Auto /\ attached'[i]
           => overrideMode'[i] # Auto]_vars
 
+\* A flash is a visit. Arming, ticking and expiring it change nothing but
+\* the flash itself, so the state it expires into is the state it left:
+\* a start-hidden controller is hidden again, with no user intent recorded.
+FlashPreservesRestingState ==
+  [] [\A i \in Controllers :
+        FlashAttempt(i) \/ TimerTick(i) \/ FlashExpire(i)
+          => UNCHANGED <<attached, overrideMode, automaticHidden, noSource,
+                         siteAutohide, hostHidden, startHidden>>]_vars
+
+\* Only a request arms a flash: no setting, environment or lifecycle event
+\* can reveal the controller this way.
+FlashArmsOnlyByRequest ==
+  [] [\A i \in Controllers :
+        flashMode'[i] = TimedArmed /\ flashMode[i] # TimedArmed
+          => FlashAttempt(i)]_vars
+
 TimerRefreshOnlyStops ==
   [] [(timerRefreshEnabled' # timerRefreshEnabled) =>
         (\E i \in Controllers : StopTimerRefresh(i))]_vars
 
 (***************************************************************************)
-(* Bounded timer progress. Persistent audio flash intentionally has no      *)
-(* expiry property; it lasts until toggle or release. Repeated video flash  *)
-(* may legally keep re-arming. StopTimerRefresh is an auxiliary environment *)
-(* action that marks a suffix with no more re-arms, making final clearance  *)
-(* an explicit, non-vacuous liveness property.                              *)
+(* Bounded timer progress, for every controller: no flash is persistent.    *)
+(* A repeated flash may legally keep re-arming. StopTimerRefresh is an      *)
+(* auxiliary environment action that marks a suffix with no more re-arms,   *)
+(* making final clearance an explicit, non-vacuous liveness property.       *)
 (***************************************************************************)
 ArmedFlashEventuallyAdvances ==
-  \A i \in Controllers \ AudioControllers :
+  \A i \in Controllers :
     (attached[i] /\ flashMode[i] = TimedArmed)
       ~> (~attached[i] \/ flashMode[i] # TimedArmed)
 
 DueFlashEventuallyHandled ==
-  \A i \in Controllers \ AudioControllers :
+  \A i \in Controllers :
     (attached[i] /\ flashMode[i] = TimedDue)
       ~> (~attached[i] \/ flashMode[i] # TimedDue)
 
 TimedFlashEventuallyClearsAfterRefreshStops ==
-  \A i \in Controllers \ AudioControllers :
+  \A i \in Controllers :
     (~timerRefreshEnabled[i] /\ attached[i] /\ flashMode[i] # NoFlash)
       ~> (~attached[i] \/ flashMode[i] = NoFlash)
 

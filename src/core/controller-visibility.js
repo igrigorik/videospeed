@@ -19,12 +19,6 @@ class ControllerVisibility {
     NONE: 'none',
     TIMED_ARMED: 'timed-armed',
     TIMED_DUE: 'timed-due',
-    PERSISTENT: 'persistent',
-  });
-
-  static MEDIA_TYPES = Object.freeze({
-    VIDEO: 'video',
-    AUDIO: 'audio',
   });
 
   static EVENTS = Object.freeze({
@@ -56,7 +50,6 @@ class ControllerVisibility {
       hostHidden: false,
       flash: this.FLASH.NONE,
       startHidden: false,
-      mediaType: this.MEDIA_TYPES.VIDEO,
       ...values,
     };
     this.assertState(state);
@@ -117,7 +110,12 @@ class ControllerVisibility {
   }
 
   /**
-   * startHidden and explicit HIDE are the only policy-level flash blockers.
+   * A flash is the acknowledgement of a speed the user set; no other speed
+   * path requests one: ambient speed syncs (lifecycle restores, page-driven
+   * changes) update the badge silently. Explicit HIDE is therefore the only
+   * policy-level blocker. startHidden is the resting state, not a refusal to
+   * acknowledge the user's own command, so it does not appear here; because
+   * every flash is timed, the controller returns to that resting state.
    * Source/automatic/site hiding remains render-layer state so a flash can
    * provide feedback without corrupting AUTO.
    * @param {Object} input
@@ -125,9 +123,7 @@ class ControllerVisibility {
    */
   static allowsFlash(input) {
     return (
-      input?.attached !== false &&
-      !input?.startHidden &&
-      this.normalizeOverride(input?.override) !== this.OVERRIDES.HIDE
+      input?.attached !== false && this.normalizeOverride(input?.override) !== this.OVERRIDES.HIDE
     );
   }
 
@@ -158,10 +154,7 @@ class ControllerVisibility {
 
       case this.EVENTS.FLASH_REQUEST:
         if (this.allowsFlash(state)) {
-          next.flash =
-            state.mediaType === this.MEDIA_TYPES.AUDIO
-              ? this.FLASH.PERSISTENT
-              : this.FLASH.TIMED_ARMED;
+          next.flash = this.FLASH.TIMED_ARMED;
         }
         break;
 
@@ -252,23 +245,11 @@ class ControllerVisibility {
     if (!Object.values(this.FLASH).includes(state.flash)) {
       throw new TypeError(`invalid flash state ${state.flash}`);
     }
-    if (!Object.values(this.MEDIA_TYPES).includes(state.mediaType)) {
-      throw new TypeError(`invalid media type ${state.mediaType}`);
-    }
     if (
       !state.attached &&
       (state.override !== this.OVERRIDES.AUTO || state.flash !== this.FLASH.NONE)
     ) {
       throw new TypeError('detached visibility state must be AUTO with no flash');
-    }
-    if (
-      state.mediaType === this.MEDIA_TYPES.AUDIO &&
-      (state.flash === this.FLASH.TIMED_ARMED || state.flash === this.FLASH.TIMED_DUE)
-    ) {
-      throw new TypeError('audio visibility state cannot carry a timed flash');
-    }
-    if (state.mediaType === this.MEDIA_TYPES.VIDEO && state.flash === this.FLASH.PERSISTENT) {
-      throw new TypeError('video visibility state cannot carry a persistent flash');
     }
     if (state.override === this.OVERRIDES.HIDE && state.flash !== this.FLASH.NONE) {
       throw new TypeError('explicit HIDE cannot coexist with flash');

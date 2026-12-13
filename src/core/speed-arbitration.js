@@ -512,6 +512,7 @@ class SpeedArbitration {
       this.claimAuthority(adopted);
       this.applyState(this.conflictFor(video), next);
       this.eventManager?.actionHandler?.syncIndicator(video, adopted);
+      this.eventManager?.actionHandler?.acknowledgeUserSpeed?.(video);
       return;
     }
 
