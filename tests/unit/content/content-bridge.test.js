@@ -231,6 +231,7 @@ describe('content-bridge', () => {
       const frame = new URL('https://player.example/embed/1');
       vi.stubGlobal('location', {
         href: frame.href,
+        hostname: frame.hostname,
         protocol: frame.protocol,
         ancestorOrigins: ['https://host.example'],
       });
@@ -241,7 +242,12 @@ describe('content-bridge', () => {
 
     it('runs in a top-level document, which has no embedding sites', async () => {
       const top = new URL('https://player.example/watch');
-      vi.stubGlobal('location', { href: top.href, protocol: top.protocol, ancestorOrigins: [] });
+      vi.stubGlobal('location', {
+        href: top.href,
+        hostname: top.hostname,
+        protocol: top.protocol,
+        ancestorOrigins: [],
+      });
       store({ siteRules: [{ pattern: 'host.example', enabled: false, speed: null }] });
 
       expect((await handshake()).detail.settings).toBeDefined();

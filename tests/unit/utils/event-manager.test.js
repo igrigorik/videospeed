@@ -1416,6 +1416,89 @@ describe('EventManager', () => {
     }
   );
 
+  it('ignores click and pointerdown from a vsc-controller inside another shadow root', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+
+    const eventManager = new window.VSC.EventManager(config, null);
+    const observeClick = vi.spyOn(eventManager.arbitration.classifier, 'observeClick');
+    const observePointerDown = vi.spyOn(eventManager.arbitration.classifier, 'observePointerDown');
+    eventManager.setupUserGestureListener(document);
+
+    const outerHost = document.createElement('nyt-betamax');
+    const outerShadow = outerHost.attachShadow({ mode: 'open' });
+    const controllerHost = document.createElement('vsc-controller');
+    const controllerShadow = controllerHost.attachShadow({ mode: 'open' });
+    const button = document.createElement('button');
+    controllerShadow.appendChild(button);
+    outerShadow.appendChild(controllerHost);
+    document.body.appendChild(outerHost);
+
+    // Dispatch from inside the nested shadow DOM so document-level event.target
+    // is retargeted to outerHost while composedPath() still includes vsc-controller.
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+
+    expect(observeClick).not.toHaveBeenCalled();
+    expect(observePointerDown).not.toHaveBeenCalled();
+
+    outerHost.remove();
+    eventManager.cleanup();
+  });
+
+  it('observes non-composed ratechange inside shadow roots while controllers remain attached', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+
+    const eventManager = new window.VSC.EventManager(config, null);
+    const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+    eventManager.actionHandler = actionHandler;
+    eventManager.setupRateChangeListener(document);
+    const handleSpy = vi.spyOn(eventManager, 'handleRateChange');
+
+    const host = document.createElement('nyt-betamax');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const wrap1 = document.createElement('div');
+    const wrap2 = document.createElement('div');
+    const v1 = document.createElement('video');
+    const v2 = document.createElement('video');
+    Object.defineProperty(v1, 'readyState', { value: 4, configurable: true });
+    Object.defineProperty(v2, 'readyState', { value: 4, configurable: true });
+    wrap1.appendChild(v1);
+    wrap2.appendChild(v2);
+    shadow.append(wrap1, wrap2);
+    document.body.appendChild(host);
+
+    const c1 = new window.VSC.VideoController(v1, wrap1, config, actionHandler);
+    const c2 = new window.VSC.VideoController(v2, wrap2, config, actionHandler);
+    handleSpy.mockClear();
+
+    // Native HTMLMediaElement ratechange has bubbles: false, composed: false.
+    v1.dispatchEvent(new Event('ratechange'));
+    expect(handleSpy).toHaveBeenCalledTimes(1);
+
+    // A synthetic composed ratechange must run once at its owning root AND
+    // remain deliverable if the exact same Event object is dispatched again.
+    const reusableComposed = new Event('ratechange', { bubbles: true, composed: true });
+    v1.dispatchEvent(reusableComposed);
+    v1.dispatchEvent(reusableComposed);
+    expect(handleSpy).toHaveBeenCalledTimes(3);
+
+    // Ref-counted: removing c1 leaves shadow root observed for c2; removing c2 detaches it.
+    c1.remove();
+    expect(eventManager.shadowRateCounts.get(shadow)).toBe(1);
+    v2.dispatchEvent(new Event('ratechange'));
+    expect(handleSpy).toHaveBeenCalledTimes(4);
+
+    c2.remove();
+    expect(eventManager.shadowRateCounts.has(shadow)).toBe(false);
+    v2.dispatchEvent(new Event('ratechange'));
+    expect(handleSpy).toHaveBeenCalledTimes(4);
+
+    host.remove();
+    eventManager.cleanup();
+  });
+
   it('cleanup clears every outstanding per-media fight record', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();

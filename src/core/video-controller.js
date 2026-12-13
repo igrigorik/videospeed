@@ -43,6 +43,12 @@ class VideoController {
       window.VSC.logger.error('StateManager not available during VideoController initialization');
     }
 
+    // Native `ratechange` is non-composed and stops at a shadow boundary;
+    // register capture observation on any enclosing shadow root BEFORE
+    // initializeSpeed() writes playbackRate so the echo token is consumed.
+    this.rateChangeRoot =
+      this.actionHandler?.eventManager?.observeShadowRateChange?.(target.getRootNode?.()) || null;
+
     // Initialize speed
     this.initializeSpeed();
 
@@ -156,6 +162,13 @@ class VideoController {
     // Adding inline position here would defeat CSS site overrides via specificity.
     wrapper.style.cssText = 'z-index: 9999999 !important;';
 
+    // Resolve site-specific positioning up front so optional :host rules can
+    // be included in the controller's own shadow stylesheet before insertion.
+    const positioning = window.VSC.siteHandlerManager.getControllerPosition(
+      this.parent,
+      this.video
+    );
+
     // Create shadow DOM with placeholder position (set after insertion)
     const shadow = window.VSC.ShadowDOMManager.createShadowDOM(wrapper, {
       top: '0px',
@@ -163,6 +176,7 @@ class VideoController {
       speed: speed,
       opacity: this.config.settings.controllerOpacity,
       buttonSize: this.config.settings.controllerButtonSize,
+      hostCSS: positioning.hostCSS,
     });
 
     // Set up control events
@@ -172,7 +186,7 @@ class VideoController {
     this.speedIndicator = window.VSC.ShadowDOMManager.getSpeedIndicator(shadow);
 
     // Insert into DOM FIRST — position calculation needs the wrapper in the DOM
-    this.insertIntoDOM(document, wrapper);
+    this.insertIntoDOM(document, wrapper, positioning);
 
     // THEN compute position based on actual DOM state.
     // If a CSS override sets the wrapper to position:relative (e.g. YouTube, Netflix),
@@ -194,17 +208,17 @@ class VideoController {
    * Insert controller into DOM with site-specific positioning
    * @param {Document} document - Document object
    * @param {HTMLElement} wrapper - Wrapper element to insert
+   * @param {Object} [resolvedPositioning] - Pre-resolved positioning info
    * @private
    */
-  insertIntoDOM(document, wrapper) {
+  insertIntoDOM(document, wrapper, resolvedPositioning) {
     const fragment = document.createDocumentFragment();
     fragment.appendChild(wrapper);
 
     // Get site-specific positioning information
-    const positioning = window.VSC.siteHandlerManager.getControllerPosition(
-      this.parent,
-      this.video
-    );
+    const positioning =
+      resolvedPositioning ||
+      window.VSC.siteHandlerManager.getControllerPosition(this.parent, this.video);
 
     switch (positioning.insertionMethod) {
       case 'beforeParent':
@@ -387,6 +401,8 @@ class VideoController {
 
     // Release per-media conflict/timer/echo state before detaching the
     // controller reference that EventManager uses to identify controlled media.
+    this.actionHandler?.eventManager?.unobserveShadowRateChange?.(this.rateChangeRoot);
+    this.rateChangeRoot = null;
     this.actionHandler?.eventManager?.arbitration?.release(this.video);
 
     // Remove reference from video element

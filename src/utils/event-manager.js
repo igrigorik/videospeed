@@ -9,6 +9,18 @@ class EventManager {
     this.config = config;
     this.actionHandler = actionHandler;
     this.listeners = new Map();
+    this.shadowRateCounts = new Map();
+    this._rateChangeHandler = (event) => {
+      const video = event?.composedPath ? event.composedPath()[0] : event?.target;
+      if (
+        event?.currentTarget &&
+        video?.getRootNode &&
+        event.currentTarget !== video.getRootNode()
+      ) {
+        return;
+      }
+      this.handleRateChange(event);
+    };
 
     // Event deduplication to prevent duplicate key processing
     this.lastKeyEventSignature = null;
@@ -246,6 +258,22 @@ class EventManager {
   }
 
   /**
+   * Whether a pointer/click event originated inside a VSC controller.
+   * Uses composedPath() so controllers inside another component's open shadow
+   * root are still recognized after document-level target retargeting.
+   * @param {Event} event
+   * @returns {boolean}
+   * @private
+   */
+  isControllerEvent(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (path.length > 0) {
+      return path.some((node) => node?.localName === 'vsc-controller');
+    }
+    return Boolean(event.target?.closest?.('vsc-controller'));
+  }
+
+  /**
    * Feed user interactions that originate outside the VSC controller to the
    * classifier's evidence ledger. Clicks on native speed UI land here;
    * unhandled keys land in handleKeydown; pointer lifecycle events cover
@@ -258,13 +286,13 @@ class EventManager {
   setupUserGestureListener(document) {
     const clickHandler = (event) => {
       // Skip clicks on our own controller (shadow host retargeted at boundary)
-      if (event.target?.closest?.('vsc-controller')) {
+      if (this.isControllerEvent(event)) {
         return;
       }
       this.arbitration.classifier.observeClick(event, this.resolveGestureMedia(event));
     };
     const pointerDownHandler = (event) => {
-      if (event.target?.closest?.('vsc-controller')) {
+      if (this.isControllerEvent(event)) {
         return;
       }
       this.arbitration.classifier.observePointerDown(event, this.resolveGestureMedia(event));
@@ -382,8 +410,7 @@ class EventManager {
    * @param {Document} document - Document to attach events to
    */
   setupRateChangeListener(document) {
-    const rateChangeHandler = (event) => this.handleRateChange(event);
-    document.addEventListener('ratechange', rateChangeHandler, true);
+    document.addEventListener('ratechange', this._rateChangeHandler, true);
 
     // Store reference for cleanup
     if (!this.listeners.has(document)) {
@@ -391,9 +418,45 @@ class EventManager {
     }
     this.listeners.get(document).push({
       type: 'ratechange',
-      handler: rateChangeHandler,
+      handler: this._rateChangeHandler,
       useCapture: true,
     });
+  }
+
+  /**
+   * Native `ratechange` is non-composed (`composed: false`), so media inside a
+   * shadow root never reaches the document capture listener. Observe the
+   * shadow root in capture phase while controlled media lives inside it.
+   * @param {Node} root - Result of video.getRootNode()
+   * @returns {ShadowRoot|null} Observed shadow root, if any
+   */
+  observeShadowRateChange(root) {
+    if (!root?.host || typeof root.addEventListener !== 'function') {
+      return null;
+    }
+    const count = this.shadowRateCounts.get(root) || 0;
+    if (count === 0) {
+      root.addEventListener('ratechange', this._rateChangeHandler, true);
+    }
+    this.shadowRateCounts.set(root, count + 1);
+    return root;
+  }
+
+  /**
+   * Release one controller's shadow-root `ratechange` subscription.
+   * @param {ShadowRoot|null} root
+   */
+  unobserveShadowRateChange(root) {
+    if (!root || !this.shadowRateCounts.has(root)) {
+      return;
+    }
+    const next = this.shadowRateCounts.get(root) - 1;
+    if (next <= 0) {
+      root.removeEventListener('ratechange', this._rateChangeHandler, true);
+      this.shadowRateCounts.delete(root);
+    } else {
+      this.shadowRateCounts.set(root, next);
+    }
   }
 
   /**
@@ -504,6 +567,15 @@ class EventManager {
     });
 
     this.listeners.clear();
+
+    this.shadowRateCounts.forEach((_count, root) => {
+      try {
+        root.removeEventListener('ratechange', this._rateChangeHandler, true);
+      } catch (e) {
+        window.VSC.logger.warn(`Failed to remove shadow ratechange listener: ${e.message}`);
+      }
+    });
+    this.shadowRateCounts.clear();
 
     this.arbitration.cleanup();
   }

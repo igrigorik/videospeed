@@ -2,7 +2,7 @@
 
 /**
  * E2E test runner for Video Speed Controller Chrome Extension
- * Usage: node tests/e2e/run-e2e.js [youtube|basic|settings|display|arbitration|lifecycle|boundary|discovery|all]
+ * Usage: node tests/e2e/run-e2e.js [youtube|basic|settings|display|arbitration|lifecycle|boundary|discovery|nytimes|all]
  */
 
 import { pathToFileURL, fileURLToPath } from 'url';
@@ -47,6 +47,8 @@ async function runE2ETests() {
     testFiles = ['settings-boundary.e2e.js'];
   } else if (testType === 'discovery') {
     testFiles = ['shadow-discovery.e2e.js'];
+  } else if (testType === 'nytimes') {
+    testFiles = ['nytimes.e2e.js'];
   } else {
     // Run all tests
     testFiles = [
@@ -58,6 +60,7 @@ async function runE2ETests() {
       'lifecycle.e2e.js',
       'settings-boundary.e2e.js',
       'shadow-discovery.e2e.js',
+      'nytimes.e2e.js',
     ];
   }
 

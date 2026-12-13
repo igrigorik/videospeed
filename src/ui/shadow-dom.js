@@ -12,7 +12,14 @@ class ShadowDOMManager {
    * @returns {ShadowRoot} Created shadow root
    */
   static createShadowDOM(wrapper, options = {}) {
-    const { top = '0px', left = '0px', speed = '1.00', opacity = 0.3, buttonSize = 14 } = options;
+    const {
+      top = '0px',
+      left = '0px',
+      speed = '1.00',
+      opacity = 0.3,
+      buttonSize = 14,
+      hostCSS = '',
+    } = options;
 
     const shadow = wrapper.attachShadow({ mode: 'open' });
 
@@ -24,6 +31,8 @@ class ShadowDOMManager {
         font-family: sans-serif;
         font-size: 13px;
       }
+
+      ${hostCSS}
       
       :host(:hover) #controls {
         display: inline-block;

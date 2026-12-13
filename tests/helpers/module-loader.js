@@ -37,6 +37,7 @@ export async function loadCoreModules() {
   await import('../../src/site-handlers/apple-handler.js');
   await import('../../src/site-handlers/dailymotion-handler.js');
   await import('../../src/site-handlers/instagram-handler.js');
+  await import('../../src/site-handlers/nytimes-handler.js');
   await import('../../src/site-handlers/frame-handler.js');
   await import('../../src/site-handlers/index.js');
 
