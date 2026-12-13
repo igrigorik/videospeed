@@ -128,6 +128,19 @@ describe('NYTimesHandler', () => {
     expect(manager.shouldIgnoreVideo(createBetamax().video)).toBe(true);
   });
 
+  it('preserves the default gif-video filter across BaseSiteHandler and every registered handler', () => {
+    const handlers = [window.VSC.BaseSiteHandler, ...manager.availableHandlers];
+    for (const HandlerClass of handlers) {
+      const bareGif = gifLikeVideo();
+      document.body.appendChild(bareGif);
+      expect(
+        new HandlerClass().shouldIgnoreVideo(bareGif),
+        `${HandlerClass.name}.shouldIgnoreVideo must preserve BaseSiteHandler's gif-video filter`
+      ).toBe(true);
+      bareGif.remove();
+    }
+  });
+
   it('discovers both light-DOM audio and nested betamax videos via scanDeep', async () => {
     vi.stubGlobal('location', { hostname: 'www.nytimes.com' });
     const lightAudio = document.createElement('audio');

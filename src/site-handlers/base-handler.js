@@ -91,21 +91,23 @@ class BaseSiteHandler {
   }
 
   /**
-   * Check if video element should be ignored
+   * Check if video element should be ignored.
+   *
+   * Default policy ignores gif-like videos: muted looping videos with no
+   * native controls (animated stickers/GIFs on Telegram, X, Imgur, etc.).
+   * Subclasses that add site-specific exclusions should preserve this baseline
+   * via `if (super.shouldIgnoreVideo(video)) return true;`; subclasses whose
+   * real player uses `loop + muted` markup can return `false` before calling
+   * `super.shouldIgnoreVideo(video)`.
+   *
    * @param {HTMLMediaElement} video - Video element
    * @returns {boolean} True if video should be ignored
    */
-  shouldIgnoreVideo(_video) {
-    return false;
-  }
-
-  /**
-   * Exempt a video from the generic gif-video filter (loop + muted + no
-   * controls) when the site's real player uses that markup.
-   * @param {HTMLMediaElement} _video - Video element
-   * @returns {boolean} True if the video is a real player video
-   */
-  allowsGifLikeVideo(_video) {
+  shouldIgnoreVideo(video) {
+    if (video.tagName === 'VIDEO' && video.loop && video.muted && !video.controls) {
+      window.VSC.logger.debug('Video ignored: gif-video pattern (loop + muted + no controls)');
+      return true;
+    }
     return false;
   }
 

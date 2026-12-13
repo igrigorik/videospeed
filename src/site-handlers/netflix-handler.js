@@ -75,6 +75,9 @@ class NetflixHandler extends window.VSC.BaseSiteHandler {
    * @returns {boolean} True if video should be ignored
    */
   shouldIgnoreVideo(video) {
+    if (super.shouldIgnoreVideo(video)) {
+      return true;
+    }
     // Ignore preview videos or thumbnails
     return (
       video.classList.contains('preview-video') ||

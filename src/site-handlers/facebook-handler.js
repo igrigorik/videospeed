@@ -104,6 +104,9 @@ class FacebookHandler extends window.VSC.BaseSiteHandler {
    * @returns {boolean} True if video should be ignored
    */
   shouldIgnoreVideo(video) {
+    if (super.shouldIgnoreVideo(video)) {
+      return true;
+    }
     // Ignore story videos and other non-main content
     return (
       video.closest('[data-story-id]') !== null ||

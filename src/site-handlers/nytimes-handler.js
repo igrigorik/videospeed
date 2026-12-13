@@ -3,8 +3,9 @@
  *
  * NYT's "betamax" player renders each <video> inside the open shadow root of
  * <nyt-betamax> as `<video muted loop playsinline>` with no native `controls`
- * attribute (it draws its own overlay). That matches the generic gif-video
- * filter in SiteHandlerManager, so real NYT player videos must be exempted.
+ * attribute (it draws its own overlay). That matches BaseSiteHandler's default
+ * gif-video filter, so shouldIgnoreVideo() accepts real NYT player videos
+ * before falling through to super.shouldIgnoreVideo().
  *
  * Default placement inside `._video_*` also fails: `._video_*` is a 1x1 grid
  * with `pointer-events: none; overflow: hidden` behind slotted controls, and
@@ -54,20 +55,21 @@ class NYTimesHandler extends window.VSC.BaseSiteHandler {
 
   /**
    * Real NYT player videos look gif-like (`loop && muted && !controls`), while
-   * cover-only promo thumbnails on nytimes.com omit player controls.
+   * cover-only promo thumbnails and loose looping videos on nytimes.com fall
+   * through to BaseSiteHandler's default gif-video filter.
    * @param {HTMLMediaElement} video
    * @returns {boolean}
    */
-  allowsGifLikeVideo(video) {
+  shouldIgnoreVideo(video) {
     const context = this.getBetamaxContext(video);
-    if (!context) {
+    if (
+      context &&
+      (context.host.dataset?.testid === NYT_FEED_PLAYER_TESTID ||
+        Boolean(context.host.querySelector(NYT_OVERLAY_CONTROLS_SELECTOR)))
+    ) {
       return false;
     }
-    const { host } = context;
-    return (
-      host.dataset?.testid === NYT_FEED_PLAYER_TESTID ||
-      Boolean(host.querySelector(NYT_OVERLAY_CONTROLS_SELECTOR))
-    );
+    return super.shouldIgnoreVideo(video);
   }
 
   /**

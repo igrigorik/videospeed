@@ -152,6 +152,9 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
    * @returns {boolean} True if video should be ignored
    */
   shouldIgnoreVideo(video) {
+    if (super.shouldIgnoreVideo(video)) {
+      return true;
+    }
     // Ignore thumbnail videos and ads
     return (
       video.classList.contains('video-thumbnail') ||

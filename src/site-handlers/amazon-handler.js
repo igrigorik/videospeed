@@ -45,6 +45,10 @@ class AmazonHandler extends window.VSC.BaseSiteHandler {
    * @returns {boolean} True if video should be ignored
    */
   shouldIgnoreVideo(video) {
+    if (super.shouldIgnoreVideo(video)) {
+      return true;
+    }
+
     // Don't reject videos that are still loading
     if (video.readyState < 2) {
       return false;
