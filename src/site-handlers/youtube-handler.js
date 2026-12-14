@@ -155,9 +155,20 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
     if (super.shouldIgnoreVideo(video)) {
       return true;
     }
-    // Ignore thumbnail videos and ads
+    // Ignore thumbnail videos, hover previews, and ads.
+    //
+    // #inline-preview-player is the single shared player YouTube moves under
+    // whichever feed/search thumbnail the cursor rests on. It is muted but not
+    // looped, so the base gif-video filter misses it. A controller there sits
+    // exactly where a resting cursor is while the user wheel-scrolls the feed,
+    // so the hover-dwell gate passes and the scroll becomes a speed change;
+    // that change also commits session lastSpeed, so the next video the user
+    // opens in the tab inherits it ("speed changed out of the blue", #1646).
+    // Previews are not something anyone watches at a chosen speed, so no
+    // controller is the right behavior, not a wheel-specific workaround.
     return (
       video.classList.contains('video-thumbnail') ||
+      !!video.closest?.('#inline-preview-player') ||
       video.parentElement?.classList.contains('ytp-ad-player-overlay')
     );
   }

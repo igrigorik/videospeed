@@ -122,4 +122,33 @@ describe('YouTubeHandler', () => {
     grandparent.remove();
     window.history.replaceState({}, '', '/');
   });
+
+  it('ignores the shared hover-preview player but not the watch-page player (#1646)', () => {
+    const handler = new window.VSC.YouTubeHandler();
+
+    const build = (playerId) => {
+      const player = document.createElement('div');
+      player.id = playerId;
+      player.className = 'html5-video-player';
+      const container = document.createElement('div');
+      container.className = 'html5-video-container';
+      const video = document.createElement('video');
+      video.className = 'video-stream html5-main-video';
+      // Previews are muted but not looped, so the base gif filter misses them.
+      video.muted = true;
+      container.appendChild(video);
+      player.appendChild(container);
+      document.body.appendChild(player);
+      return { player, video };
+    };
+
+    const preview = build('inline-preview-player');
+    const watch = build('movie_player');
+
+    expect(handler.shouldIgnoreVideo(preview.video)).toBe(true);
+    expect(handler.shouldIgnoreVideo(watch.video)).toBe(false);
+
+    preview.player.remove();
+    watch.player.remove();
+  });
 });
