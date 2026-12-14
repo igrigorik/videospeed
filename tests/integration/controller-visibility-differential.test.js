@@ -11,7 +11,7 @@ import { createMockVideo } from '../helpers/test-utils.js';
 
 const V = () => window.VSC.ControllerVisibility;
 const IDS = ['A', 'B'];
-const FLASH_MS = 100;
+const FLASH_MS = 2000; // production feedback duration, so real user paths expire too
 
 function createAudio() {
   const audio = document.createElement('audio');
@@ -33,7 +33,7 @@ function createAudio() {
 }
 
 function createWorld() {
-  const config = window.VSC.videoSpeedConfig;
+  const config = new window.VSC.VideoSpeedConfig();
   config.settings = {
     ...window.VSC.Constants.DEFAULT_SETTINGS,
     startHidden: false,
@@ -64,8 +64,8 @@ function createWorld() {
   vi.spyOn(controllers.A, 'isVideoVisible').mockImplementation(() => mediaVisible.A);
 
   let model = {
-    A: V().createState({ mediaType: V().MEDIA_TYPES.VIDEO }),
-    B: V().createState({ mediaType: V().MEDIA_TYPES.AUDIO }),
+    A: V().createState(),
+    B: V().createState(),
   };
   const idByHost = new Map(IDS.map((id) => [controllers[id].div, id]));
   vi.spyOn(actionHandler, 'isControllerVisible').mockImplementation((host) => {
@@ -87,6 +87,7 @@ function createWorld() {
 
   return {
     config,
+    eventManager,
     actionHandler,
     containers,
     media,
@@ -108,7 +109,6 @@ function pipelineState(world, id) {
   const common = {
     attached,
     startHidden: world.config.settings.startHidden,
-    mediaType: id === 'B' ? V().MEDIA_TYPES.AUDIO : V().MEDIA_TYPES.VIDEO,
     automaticHidden: controller.div.classList.contains('vsc-hidden'),
     noSource: controller.div.classList.contains('vsc-nosource'),
     siteAutohide: world.containers[id].classList.contains('ytp-autohide'),
@@ -118,10 +118,10 @@ function pipelineState(world, id) {
     return V().createState(common);
   }
 
-  let flash = V().FLASH.NONE;
-  if (controller.div.classList.contains('vsc-show')) {
-    flash = id === 'B' ? V().FLASH.PERSISTENT : V().FLASH.TIMED_ARMED;
-  }
+  // Video and audio share one timed flash; vsc-show must always carry an armed timer.
+  const showing = controller.div.classList.contains('vsc-show');
+  expect(controller.div.flashTimer !== undefined).toBe(showing);
+  const flash = showing ? V().FLASH.TIMED_ARMED : V().FLASH.NONE;
   return V().createState({
     ...common,
     override: V().normalizeOverride(controller.div.dataset.vscVisibility),
@@ -159,6 +159,47 @@ async function applyOperation(world, operation) {
         world.actionHandler.flashController(world.controllers[id].div, FLASH_MS);
       }
       step(id, { type: V().EVENTS.FLASH_REQUEST });
+      break;
+    case 'user-speed':
+      // The real USER_SET path: acknowledges the user's own speed command.
+      if (attached) {
+        world.actionHandler.adjustSpeed(world.media[id], 0.1, { relative: true });
+      }
+      step(id, { type: V().EVENTS.FLASH_REQUEST });
+      break;
+    case 'adopted-intent':
+      // External rate adopted as USER_INTENT through SpeedArbitration.onExternalRate:
+      // the second and only other speed path that acknowledges a user speed.
+      if (attached) {
+        const nextRate = world.media[id].playbackRate === 1.75 ? 1.35 : 1.75;
+        world.media[id].playbackRate = nextRate;
+        world.eventManager.arbitration.onExternalRate(
+          world.media[id],
+          { timeStamp: 1000, stopImmediatePropagation() {} },
+          window.VSC.IntentClassifier.VERDICTS.USER_INTENT
+        );
+      }
+      step(id, { type: V().EVENTS.FLASH_REQUEST });
+      break;
+    case 'autonomous-rate':
+      // External AUTONOMOUS rate through SpeedArbitration.onExternalRate
+      // (whether fought back or surrendered via SYNC_UI) must never flash.
+      if (attached) {
+        world.media[id].playbackRate = 1.25;
+        world.eventManager.arbitration.onExternalRate(
+          world.media[id],
+          { timeStamp: 1000, stopImmediatePropagation() {} },
+          window.VSC.IntentClassifier.VERDICTS.AUTONOMOUS
+        );
+      }
+      break;
+    case 'ambient-sync':
+      // A speed nobody asked for (lifecycle restore, page-driven change)
+      // reaches the badge only. It is not a visibility event at all, so the
+      // model takes no step and production must not move.
+      if (attached) {
+        world.actionHandler.syncIndicator(world.media[id], value);
+      }
       break;
     case 'expire':
       await vi.advanceTimersByTimeAsync(FLASH_MS);
@@ -229,6 +270,14 @@ function randomOperations(seed, count) {
     { kind: 'toggle-all' },
     { kind: 'flash', id: 'A' },
     { kind: 'flash', id: 'B' },
+    { kind: 'user-speed', id: 'A' },
+    { kind: 'user-speed', id: 'B' },
+    { kind: 'adopted-intent', id: 'A' },
+    { kind: 'adopted-intent', id: 'B' },
+    { kind: 'autonomous-rate', id: 'A' },
+    { kind: 'autonomous-rate', id: 'B' },
+    { kind: 'ambient-sync', id: 'A', value: 1.5 },
+    { kind: 'ambient-sync', id: 'B', value: 1.5 },
     { kind: 'expire' },
     { kind: 'automatic', id: 'A', value: false },
     { kind: 'automatic', id: 'A', value: true },
@@ -288,6 +337,14 @@ describe('controller visibility production differential', () => {
       { kind: 'start-hidden', value: true },
       { kind: 'flash', id: 'A' },
       { kind: 'automatic', id: 'A', value: true },
+      { kind: 'expire' },
+      { kind: 'ambient-sync', id: 'A', value: 1.5 },
+      { kind: 'ambient-sync', id: 'B', value: 1.5 },
+      { kind: 'autonomous-rate', id: 'A' },
+      { kind: 'autonomous-rate', id: 'B' },
+      { kind: 'user-speed', id: 'A' },
+      { kind: 'adopted-intent', id: 'B' },
+      { kind: 'expire' },
       { kind: 'start-hidden', value: false },
       { kind: 'automatic', id: 'A', value: true },
       { kind: 'source', id: 'A', value: true },

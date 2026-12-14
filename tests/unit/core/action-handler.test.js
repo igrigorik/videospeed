@@ -381,24 +381,89 @@ describe('ActionHandler', () => {
 
   // --- flashController visibility rules ---
 
-  it('flashController: startHidden=true → never flashes, even after V toggle', async () => {
+  it('startHidden: a user speed change flashes the controller, then it hides again', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
     config.settings.startHidden = true;
+    vi.useFakeTimers();
+    try {
+      const eventManager = new window.VSC.EventManager(config, null);
+      const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+      const video = createTestVideoWithController(config, actionHandler);
+      const controller = video.vsc.div;
+      controller.classList.add('vsc-hidden');
 
-    const eventManager = new window.VSC.EventManager(config, null);
-    const actionHandler = new window.VSC.ActionHandler(config, eventManager);
-    const video = createTestVideoWithController(config, actionHandler);
-    const controller = video.vsc.div;
+      actionHandler.adjustSpeed(video, 0.1, { relative: true });
+      expect(controller.classList.contains('vsc-show')).toBe(true);
+      // Feedback is a visit: it must not rewrite the resting state or intent.
+      expect(controller.classList.contains('vsc-hidden')).toBe(true);
+      expect(controller.dataset.vscVisibility).toBeUndefined();
 
-    // Before any V toggle
-    actionHandler.flashController(controller);
-    expect(controller.classList.contains('vsc-show')).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(controller.classList.contains('vsc-show')).toBe(false);
+      expect(controller.flashTimer).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-    // After user presses V (explicitly shows the controller)
-    controller.dataset.vscVisibility = 'show';
-    actionHandler.flashController(controller);
-    expect(controller.classList.contains('vsc-show')).toBe(false);
+  it('a speed sync nobody asked for updates the badge without revealing the controller', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+
+    for (const startHidden of [false, true]) {
+      config.settings.startHidden = startHidden;
+      const eventManager = new window.VSC.EventManager(config, null);
+      const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+      const video = createTestVideoWithController(config, actionHandler);
+      const controller = video.vsc.div;
+
+      // Lifecycle restore, autonomous page change, temporary native override.
+      actionHandler.syncIndicator(video, 1.5);
+      expect(video.vsc.speedIndicator.textContent).toBe('1.50');
+      expect(controller.classList.contains('vsc-show')).toBe(false);
+      expect(controller.flashTimer).toBeUndefined();
+    }
+  });
+
+  it('explicit hide silences user speed feedback, with or without startHidden', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+
+    for (const startHidden of [false, true]) {
+      config.settings.startHidden = startHidden;
+      const eventManager = new window.VSC.EventManager(config, null);
+      const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+      const video = createTestVideoWithController(config, actionHandler);
+      const controller = video.vsc.div;
+      controller.dataset.vscVisibility = 'hide';
+
+      actionHandler.adjustSpeed(video, 0.1, { relative: true });
+      expect(controller.classList.contains('vsc-show')).toBe(false);
+    }
+  });
+
+  it('audio gets the same timed feedback as video', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+    config.settings.startHidden = true;
+    vi.useFakeTimers();
+    try {
+      const eventManager = new window.VSC.EventManager(config, null);
+      const actionHandler = new window.VSC.ActionHandler(config, eventManager);
+      const audio = createTestVideoWithController(config, actionHandler);
+      Object.defineProperty(audio, 'tagName', { value: 'AUDIO', configurable: true });
+      const controller = audio.vsc.div;
+
+      actionHandler.adjustSpeed(audio, 0.1, { relative: true });
+      expect(controller.classList.contains('vsc-show')).toBe(true);
+      expect(controller.flashTimer).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(controller.classList.contains('vsc-show')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('flashController: startHidden=false → flashes on speed change', async () => {

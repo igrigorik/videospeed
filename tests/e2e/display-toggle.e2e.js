@@ -253,6 +253,102 @@ async function waitForDualControllerStates(page, expected, context) {
   }
 }
 
+/**
+ * "Hide controller by default" is the resting state, not a ban on feedback.
+ * In real Chrome, with the real setting and a remembered speed to restore:
+ * loading and page-driven rate changes must not reveal the controller, the
+ * user's own speed change must flash it and let it hide again, and an
+ * explicit hide must still silence that flash.
+ */
+async function assertStartHiddenFeedback(browser, page, testPagePath) {
+  const worker = await browser.waitForTarget((target) => target.type() === 'service_worker', {
+    timeout: 15000,
+  });
+  const extensionId = new URL(worker.url()).host;
+  const optionsPage = await browser.newPage();
+  await optionsPage.goto(`chrome-extension://${extensionId}/ui/options/options.html`, {
+    waitUntil: 'domcontentloaded',
+  });
+  await optionsPage.evaluate(
+    () =>
+      new Promise((resolve) =>
+        chrome.storage.sync.set({ startHidden: true, rememberSpeed: true, lastSpeed: 1.5 }, resolve)
+      )
+  );
+  await optionsPage.close();
+
+  await page.bringToFront();
+  await page.goto(testPagePath, { waitUntil: 'networkidle2' });
+  if (!(await waitForController(page, 15000))) {
+    throw new Error('Controller never appeared with startHidden enabled');
+  }
+  const hiddenAtRest = { mode: 'auto', automaticHidden: true, flashing: false, visible: false };
+
+  // The lifecycle restore of the remembered speed updates the badge silently.
+  await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5, {
+    timeout: 5000,
+    polling: 50,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assertState(await getControllerState(page), hiddenAtRest, 'startHidden after load and restore');
+
+  // A rate change the page makes on its own is not the user's command.
+  await page.evaluate(() => {
+    document.querySelector('video').playbackRate = 1.25;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assertState(await getControllerState(page), hiddenAtRest, 'startHidden after page-driven rate');
+
+  // The user's own speed change is acknowledged, and only for a moment.
+  await page.keyboard.press('d');
+  await waitForState(
+    page,
+    { mode: 'auto', automaticHidden: true, flashing: true, visible: true },
+    'startHidden speed-change feedback'
+  );
+  await page.waitForFunction(
+    () => !document.querySelector('vsc-controller').classList.contains('vsc-show'),
+    { timeout: 4000, polling: 50 }
+  );
+  assertState(await getControllerState(page), hiddenAtRest, 'startHidden after feedback expires');
+
+  // Hidden at rest: the first V shows, the second is an explicit hide, and an
+  // explicit hide outranks feedback even while the speed shortcut still acts.
+  await page.keyboard.press('v');
+  await waitForState(page, { mode: 'show', visible: true }, 'V shows a start-hidden controller');
+  await page.keyboard.press('v');
+  await waitForState(page, { mode: 'hide', visible: false }, 'second V hides explicitly');
+  await page.keyboard.press('d');
+  await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.7, {
+    timeout: 2000,
+    polling: 50,
+  });
+  assertState(
+    await getControllerState(page),
+    { mode: 'hide', flashing: false, visible: false },
+    'explicit hide silences speed feedback'
+  );
+
+  // Pressing V *during* an active start-hidden flash opposes what the user can
+  // currently see on screen (Option A), selecting HIDE rather than SHOW.
+  await page.goto(testPagePath, { waitUntil: 'networkidle2' });
+  if (!(await waitForController(page, 15000))) {
+    throw new Error('Controller never appeared after reload with startHidden enabled');
+  }
+  await page.keyboard.press('d');
+  await waitForState(
+    page,
+    { mode: 'auto', automaticHidden: true, flashing: true, visible: true },
+    'startHidden flash before V'
+  );
+  await page.keyboard.press('v');
+  await waitForState(
+    page,
+    { mode: 'hide', automaticHidden: true, flashing: false, visible: false },
+    'V during active startHidden flash selects HIDE'
+  );
+}
+
 async function testDisplayToggle() {
   console.log('🧪 Testing display visibility overrides...');
 
@@ -563,6 +659,9 @@ async function testDisplayToggle() {
       'controller returns when the element loads media again'
     );
     console.log('   ✅ Unloaded media stays hidden through a speed-change flash');
+
+    await assertStartHiddenFeedback(browser, page, testPagePath);
+    console.log("   ✅ Hide-by-default: only the user's own speed change flashes, then hides");
     console.log('✅ Display visibility override test passed!');
     return { success: true };
   } catch (error) {

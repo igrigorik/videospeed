@@ -24,43 +24,34 @@ function expectedVisible(state) {
 
 function allValidStates() {
   const states = [];
-  for (const mediaType of Object.values(V().MEDIA_TYPES)) {
-    const flashModes =
-      mediaType === V().MEDIA_TYPES.AUDIO
-        ? [V().FLASH.NONE, V().FLASH.PERSISTENT]
-        : [V().FLASH.NONE, V().FLASH.TIMED_ARMED, V().FLASH.TIMED_DUE];
+  const flashModes = Object.values(V().FLASH);
 
-    for (const attached of BOOLS) {
-      for (const startHidden of BOOLS) {
-        for (const automaticHidden of BOOLS) {
-          for (const noSource of BOOLS) {
-            for (const siteAutohide of BOOLS) {
-              for (const hostHidden of BOOLS) {
-                for (const override of Object.values(V().OVERRIDES)) {
-                  for (const flash of flashModes) {
-                    if (
-                      !attached &&
-                      (override !== V().OVERRIDES.AUTO || flash !== V().FLASH.NONE)
-                    ) {
-                      continue;
-                    }
-                    if (override === V().OVERRIDES.HIDE && flash !== V().FLASH.NONE) {
-                      continue;
-                    }
-                    states.push(
-                      V().createState({
-                        attached,
-                        override,
-                        automaticHidden,
-                        noSource,
-                        siteAutohide,
-                        hostHidden,
-                        flash,
-                        startHidden,
-                        mediaType,
-                      })
-                    );
+  for (const attached of BOOLS) {
+    for (const startHidden of BOOLS) {
+      for (const automaticHidden of BOOLS) {
+        for (const noSource of BOOLS) {
+          for (const siteAutohide of BOOLS) {
+            for (const hostHidden of BOOLS) {
+              for (const override of Object.values(V().OVERRIDES)) {
+                for (const flash of flashModes) {
+                  if (!attached && (override !== V().OVERRIDES.AUTO || flash !== V().FLASH.NONE)) {
+                    continue;
                   }
+                  if (override === V().OVERRIDES.HIDE && flash !== V().FLASH.NONE) {
+                    continue;
+                  }
+                  states.push(
+                    V().createState({
+                      attached,
+                      override,
+                      automaticHidden,
+                      noSource,
+                      siteAutohide,
+                      hostHidden,
+                      flash,
+                      startHidden,
+                    })
+                  );
                 }
               }
             }
@@ -117,6 +108,34 @@ function assertSafetyInvariants(state) {
   }
 }
 
+/**
+ * The flash contract on one transition (the JavaScript twin of the TLA+
+ * FlashArmsOnlyByRequest, FlashAvailableUnlessHidden, and
+ * FlashPreservesRestingState).
+ */
+function assertFlashContract(state, event, next) {
+  const F = V().FLASH;
+  const E = V().EVENTS;
+  const isRequest = event.type === E.FLASH_REQUEST;
+  const isFlashLifecycle =
+    isRequest || event.type === E.TIMER_TICK || event.type === E.FLASH_EXPIRE;
+
+  // Only a request arms a flash; nothing else can reveal the controller.
+  if (next.flash === F.TIMED_ARMED && state.flash !== F.TIMED_ARMED) {
+    expect(isRequest).toBe(true);
+  }
+  if (isRequest) {
+    // Acknowledged unless detached or explicitly hidden. startHidden, the
+    // automatic layer, site autohide and source state are not consulted.
+    const admitted = state.attached && state.override !== V().OVERRIDES.HIDE;
+    expect(next.flash).toBe(admitted ? F.TIMED_ARMED : state.flash);
+  }
+  if (isFlashLifecycle) {
+    // A flash visits: arming, ticking, and expiring leave every other field untouched.
+    expect({ ...next, flash: state.flash }).toEqual(state);
+  }
+}
+
 describe('ControllerVisibility pure policy', () => {
   it('normalizes only the three declared override values', () => {
     expect(V().normalizeOverride(undefined)).toBe(V().OVERRIDES.AUTO);
@@ -127,7 +146,7 @@ describe('ControllerVisibility pure policy', () => {
 
   it('implements the complete render precedence relation', () => {
     const states = allValidStates();
-    expect(states).toHaveLength(448);
+    expect(states).toHaveLength(256);
     for (const state of states) {
       assertSafetyInvariants(state);
     }
@@ -175,30 +194,45 @@ describe('ControllerVisibility pure policy', () => {
     expect(V().isVisible(next)).toBe(false);
   });
 
-  it('models timed video flash and persistent audio flash', () => {
-    let video = V().createState();
-    video = V().step(video, { type: V().EVENTS.FLASH_REQUEST });
-    expect(video.flash).toBe(V().FLASH.TIMED_ARMED);
-    video = V().step(video, { type: V().EVENTS.TIMER_TICK });
-    expect(video.flash).toBe(V().FLASH.TIMED_DUE);
-    video = V().step(video, { type: V().EVENTS.FLASH_EXPIRE });
-    expect(video.flash).toBe(V().FLASH.NONE);
-
-    let audio = V().createState({ mediaType: V().MEDIA_TYPES.AUDIO });
-    audio = V().step(audio, { type: V().EVENTS.FLASH_REQUEST });
-    expect(audio.flash).toBe(V().FLASH.PERSISTENT);
-    audio = V().step(audio, { type: V().EVENTS.TIMER_TICK });
-    audio = V().step(audio, { type: V().EVENTS.FLASH_EXPIRE });
-    expect(audio.flash).toBe(V().FLASH.PERSISTENT);
+  it('models one timed flash for every controller', () => {
+    let state = V().createState();
+    state = V().step(state, { type: V().EVENTS.FLASH_REQUEST });
+    expect(state.flash).toBe(V().FLASH.TIMED_ARMED);
+    state = V().step(state, { type: V().EVENTS.TIMER_TICK });
+    expect(state.flash).toBe(V().FLASH.TIMED_DUE);
+    // A repeated request re-arms a due timer instead of letting it lapse.
+    state = V().step(state, { type: V().EVENTS.FLASH_REQUEST });
+    expect(state.flash).toBe(V().FLASH.TIMED_ARMED);
+    state = V().step(state, { type: V().EVENTS.TIMER_TICK });
+    state = V().step(state, { type: V().EVENTS.FLASH_EXPIRE });
+    expect(state.flash).toBe(V().FLASH.NONE);
   });
 
-  it('blocks new flash under startHidden or explicit HIDE without retroactive cancellation', () => {
-    const startHidden = V().createState({ startHidden: true, automaticHidden: true });
-    expect(V().step(startHidden, { type: V().EVENTS.FLASH_REQUEST })).toEqual(startHidden);
-
+  it('blocks a flash only under explicit HIDE', () => {
     const hidden = V().createState({ override: V().OVERRIDES.HIDE });
     expect(V().step(hidden, { type: V().EVENTS.FLASH_REQUEST })).toEqual(hidden);
 
+    const detached = V().createState({ attached: false });
+    expect(V().step(detached, { type: V().EVENTS.FLASH_REQUEST })).toEqual(detached);
+  });
+
+  it('flashes through startHidden and returns to the same hidden resting state', () => {
+    const resting = V().createState({ startHidden: true, automaticHidden: true });
+    expect(V().isVisible(resting)).toBe(false);
+
+    let state = V().step(resting, { type: V().EVENTS.FLASH_REQUEST });
+    expect(state.flash).toBe(V().FLASH.TIMED_ARMED);
+    expect(V().isVisible(state)).toBe(true);
+    // The flash is a visit, not a state change: the automatic layer and the
+    // absence of user intent are untouched, so expiry lands back at rest.
+    expect(state.automaticHidden).toBe(true);
+    expect(state.override).toBe(V().OVERRIDES.AUTO);
+
+    state = V().step(state, { type: V().EVENTS.TIMER_TICK });
+    state = V().step(state, { type: V().EVENTS.FLASH_EXPIRE });
+    expect(state).toEqual(resting);
+
+    // A live preference change still does not cancel a flash in progress.
     let active = V().createState({ flash: V().FLASH.TIMED_ARMED });
     active = V().step(active, { type: V().EVENTS.SET_START_HIDDEN, value: true });
     expect(active.startHidden).toBe(true);
@@ -263,10 +297,11 @@ describe('ControllerVisibility exhaustive bounded transition model', () => {
       for (const event of events) {
         const next = V().step(state, event);
         assertSafetyInvariants(next);
+        assertFlashContract(state, event, next);
         transitions += 1;
       }
     }
 
-    expect(transitions).toBe(6720);
+    expect(transitions).toBe(3840);
   });
 });

@@ -367,25 +367,19 @@ class ActionHandler {
    * Flash controller briefly for visual feedback.
    * Single entry point for all temporary visibility — replaces both
    * blinkController and EventManager.showController.
+   *
+   * Every flash is timed, for video and audio alike, so a flash can only
+   * visit: the controller always returns to whatever state it was resting in.
    * @param {HTMLElement} controller - Controller element
    * @param {number} duration - Duration in ms (default 2000)
    */
   flashController(controller, duration) {
     const visibility = window.VSC.ControllerVisibility;
     const override = visibility.normalizeOverride(controller.dataset.vscVisibility);
-    if (
-      !visibility.allowsFlash({
-        attached: true,
-        startHidden: this.config.settings.startHidden,
-        override,
-      })
-    ) {
-      const reason = this.config.settings.startHidden ? 'startHidden preference' : 'user hide';
-      window.VSC.logger.debug(`flashController skipped: ${reason}`);
+    if (!visibility.allowsFlash({ attached: true, override })) {
+      window.VSC.logger.debug('flashController skipped: user hide');
       return;
     }
-
-    const isAudioController = this.isAudioController(controller);
 
     // Always clear any existing timer first (timer invariant: one per controller)
     if (controller.flashTimer !== undefined) {
@@ -398,35 +392,31 @@ class ActionHandler {
     controller.classList.add('vsc-show');
     window.VSC.logger.debug('Showing controller temporarily with vsc-show class');
 
-    // For audio controllers, don't set timeout to hide again
-    if (!isAudioController) {
-      controller.flashTimer = setTimeout(() => {
-        controller.classList.remove('vsc-show');
-        controller.flashTimer = undefined;
-        window.VSC.logger.debug('Removing vsc-show class after flash timeout');
-      }, duration || 2000);
-    } else {
-      window.VSC.logger.debug('Audio controller flash - keeping vsc-show class');
-    }
+    controller.flashTimer = setTimeout(() => {
+      controller.classList.remove('vsc-show');
+      controller.flashTimer = undefined;
+      window.VSC.logger.debug('Removing vsc-show class after flash timeout');
+    }, duration || 2000);
   }
 
   /**
-   * Check if controller is associated with an audio element
-   * @param {HTMLElement} controller - Controller element
-   * @returns {boolean} True if associated with audio element
-   * @private
+   * Acknowledge a speed the user set by flashing that media's controller.
+   *
+   * This is the only speed-driven flash. It is called from exactly the two
+   * places where the speed is the user's own, which are the two arbitration
+   * effect rows that also PERSIST: USER_SET (_adjustSpeedInternal) and an
+   * external rate adopted as USER_INTENT (SpeedArbitration.onExternalRate).
+   * Speeds nobody asked for (lifecycle restores, autonomous page changes, a
+   * fight surrender, a temporary native override) reach the badge through
+   * syncIndicator and stay silent, which is what lets "Hide controller by
+   * default" mean hidden at rest without muting the user's own command.
+   *
+   * @param {HTMLMediaElement} video - Media whose speed the user just set
    */
-  isAudioController(controller) {
-    // Find associated media element using state manager
-    const mediaElements = window.VSC.stateManager
-      ? window.VSC.stateManager.getControlledElements()
-      : [];
-    for (const media of mediaElements) {
-      if (media.vsc && media.vsc.div === controller) {
-        return media.tagName === 'AUDIO';
-      }
+  acknowledgeUserSpeed(video) {
+    if (video.vsc?.div) {
+      this.flashController(video.vsc.div);
     }
-    return false;
   }
 
   /**
@@ -436,9 +426,10 @@ class ActionHandler {
    * user acting through VSC — shortcuts, controller UI, popup, wheel. The
    * arbiter's USER_SET row is unconditional, so no classification happens
    * here; the effect row (PERSIST, WRITE, SYNC_UI) executes in
-   * _adjustSpeedInternal. Non-user speed changes never come through this
-   * method: lifecycle restores call writeRate/syncIndicator directly, and
-   * external rates are decided by SpeedArbitration.onExternalRate.
+   * _adjustSpeedInternal, followed by the visibility acknowledgement. Non-user
+   * speed changes never come through this method: lifecycle restores call
+   * writeRate/syncIndicator directly, and external rates are decided by
+   * SpeedArbitration.onExternalRate.
    *
    * @param {HTMLMediaElement} video - Target video element
    * @param {number} value - Speed value (absolute) or delta (relative)
@@ -518,6 +509,7 @@ class ActionHandler {
     }
     this.writeRate(video, targetSpeed);
     this.syncIndicator(video, targetSpeed);
+    this.acknowledgeUserSpeed(video);
   }
 
   /**
@@ -560,8 +552,10 @@ class ActionHandler {
   }
 
   /**
-   * SYNC_UI effect primitive: reflect a speed in the controller badge and
-   * flash for visual feedback. Never touches the register or authority.
+   * SYNC_UI effect primitive: reflect a speed in the controller badge.
+   * Never touches the register, authority, or visibility: a sync reports a
+   * speed whatever its cause, so it must not reveal the controller. Feedback
+   * for a user-set speed is acknowledgeUserSpeed, composed by the caller.
    *
    * @param {HTMLMediaElement} video - Video element
    * @param {number} rate - Speed to display
@@ -576,10 +570,6 @@ class ActionHandler {
       return;
     }
     speedIndicator.textContent = numericSpeed.toFixed(2);
-
-    if (video.vsc?.div) {
-      this.flashController(video.vsc.div);
-    }
   }
 }
 
