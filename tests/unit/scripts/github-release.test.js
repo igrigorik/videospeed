@@ -9,6 +9,7 @@ import {
   parseRemoteTagRefs,
   prepareReleaseNotes,
 } from '../../../scripts/github-release.js';
+import { readZip } from '../../../scripts/zip-reader.js';
 
 const temporaryDirectories = [];
 
@@ -120,5 +121,43 @@ describe('GitHub release helpers', () => {
     expect(() => inspectReleaseZip(sourceMap, '0.11.0')).toThrow(
       'source maps must not be published'
     );
+  });
+
+  it('rejects an archive whose entry data is corrupted', async () => {
+    const zipPath = await createZip({
+      'manifest.json': JSON.stringify({ version: '0.11.0' }),
+      'inject.js': 'console.log("release");'.repeat(50),
+    });
+    const archive = await fs.readFile(zipPath);
+    // Flip a byte inside the first entry's data, past its 30-byte local header.
+    const nameLength = archive.readUInt16LE(26);
+    const extraLength = archive.readUInt16LE(28);
+    archive[30 + nameLength + extraLength + 2] ^= 0xff;
+    await fs.writeFile(zipPath, archive);
+
+    expect(() => inspectReleaseZip(zipPath, '0.11.0')).toThrow(/Invalid zip/);
+  });
+
+  it('rejects files that are not zip archives', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vsc-release-test-'));
+    temporaryDirectories.push(directory);
+    const notZip = path.join(directory, 'release.zip');
+    await fs.writeFile(notZip, 'not a zip archive at all');
+
+    expect(() => inspectReleaseZip(notZip, '0.11.0')).toThrow(/end of central directory/);
+  });
+});
+
+describe('readZip', () => {
+  it('reads every entry name and its decompressed contents', async () => {
+    const zipPath = await createZip({
+      'manifest.json': '{"version":"1.0.0"}',
+      'src/content/inject.js': 'x'.repeat(4096),
+    });
+    const files = readZip(await fs.readFile(zipPath));
+
+    expect([...files.keys()]).toEqual(['manifest.json', 'src/content/inject.js']);
+    expect(files.get('manifest.json').toString()).toBe('{"version":"1.0.0"}');
+    expect(files.get('src/content/inject.js').toString()).toBe('x'.repeat(4096));
   });
 });
