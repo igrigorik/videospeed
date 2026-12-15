@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import { execFileSync } from 'child_process';
+import { readZip } from './zip-reader.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -94,8 +95,9 @@ export function findSuccessfulCiRun(runs, commit) {
 }
 
 export function inspectReleaseZip(archivePath, expectedVersion) {
-  runFile('unzip', ['-tqq', archivePath]);
-  const entries = runFile('unzip', ['-Z1', archivePath]).split('\n').filter(Boolean);
+  const archive = fs.readFileSync(archivePath);
+  const files = readZip(archive);
+  const entries = [...files.keys()];
   const unsafeEntry = entries.find(
     (entry) => entry.startsWith('/') || entry.split('/').includes('..')
   );
@@ -107,7 +109,7 @@ export function inspectReleaseZip(archivePath, expectedVersion) {
     'source maps must not be published'
   );
 
-  const manifest = JSON.parse(runFile('unzip', ['-p', archivePath, 'manifest.json']));
+  const manifest = JSON.parse(files.get('manifest.json').toString('utf-8'));
   check(
     'Release zip',
     manifest.version === expectedVersion,
@@ -117,7 +119,7 @@ export function inspectReleaseZip(archivePath, expectedVersion) {
   return {
     entries,
     manifest,
-    sha256: crypto.createHash('sha256').update(fs.readFileSync(archivePath)).digest('hex'),
+    sha256: crypto.createHash('sha256').update(archive).digest('hex'),
   };
 }
 
