@@ -129,7 +129,7 @@ describe('UIToStorageFlow', () => {
     expect(mockVideo.playbackRate).toBe(2.0);
   });
 
-  it('Full flow: mouse wheel → relative change → UI update', async () => {
+  it('Full flow: relative speed change → UI update', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
     config.settings.rememberSpeed = true;
@@ -145,7 +145,7 @@ describe('UIToStorageFlow', () => {
     // Controller should have initialized to 1.5 (rememberSpeed + lastSpeed)
     expect(mockVideo.playbackRate).toBe(1.5);
 
-    // Simulate mouse wheel scroll (relative change)
+    // A relative change, as made by the faster/slower actions
     actionHandler.adjustSpeed(mockVideo, 0.1, { relative: true });
 
     // 1.5 + 0.1 = 1.6

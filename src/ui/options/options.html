@@ -163,6 +163,7 @@ vsc-controller { top: 50px !important; }
             <li><a href="#faq-site-speed">Default speed per site</a></li>
             <li><a href="#faq-remember">Remember speed</a></li>
             <li><a href="#faq-keys">Shortcut conflicts</a></li>
+            <li><a href="#faq-wheel">Mouse wheel</a></li>
             <li><a href="#faq-position">Controller positioning</a></li>
             <li><a href="#faq-missing">Controller not showing</a></li>
             <li><a href="#faq-spa">Speed resets on navigate</a></li>
@@ -232,6 +233,26 @@ vsc-controller { top: 50px !important; }
               handling your VSC shortcut keys.
             </li>
           </ul>
+
+          <h4 id="faq-wheel">Can I use the mouse wheel? It used to change the speed.</h4>
+          <p>
+            Yes, as a shortcut you add yourself. Earlier versions always changed the speed when you
+            scrolled the wheel over the controller, which caused accidental speed changes while
+            scrolling pages. The wheel now does nothing until you bind it.
+          </p>
+          <p>
+            In <strong>Settings &gt; Shortcuts</strong>, click <strong>Add New</strong>, choose an
+            action, click the key field, and scroll the wheel up or down over it. To get the old
+            behavior back, bind <code>Wheel Up</code> to <em>Increase speed</em> and
+            <code>Wheel Down</code> to <em>Decrease speed</em>, each with value <code>0.1</code>.
+            Any action works, for example volume. Hold <code>Alt</code> or <code>Shift</code> while
+            scrolling to record a chord.
+          </p>
+          <p>
+            A wheel shortcut only fires while the pointer is over the controller, and only for a
+            mouse wheel with distinct notches: touchpad scrolling is ignored. Remove the row to turn
+            it off.
+          </p>
 
           <h4 id="faq-position">
             The controller overlaps with site controls. How do I reposition it?

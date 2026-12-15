@@ -180,7 +180,7 @@ class VideoController {
     });
 
     // Set up control events
-    this.controlsManager.setupControlEvents(shadow, this.video);
+    this.controlsManager.setupControlEvents(shadow);
 
     // Store speed indicator reference
     this.speedIndicator = window.VSC.ShadowDOMManager.getSpeedIndicator(shadow);
