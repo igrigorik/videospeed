@@ -106,7 +106,7 @@ const ACTION_OPTIONS = [
 // Column spec for shortcut rows (used by createRow)
 const SHORTCUT_COLUMNS = [
   { key: 'action', type: 'select', className: 'customDo', options: ACTION_OPTIONS },
-  { key: 'keyInput', type: 'text', className: 'customKey', placeholder: 'press a key' },
+  { key: 'keyInput', type: 'text', className: 'customKey', placeholder: 'key or wheel' },
   { key: 'value', type: 'text', className: 'customValue', placeholder: 'value (0.10)' },
 ];
 
@@ -394,6 +394,7 @@ function recordKeyPress(e) {
     e.target.keyCode = null;
     e.target.displayKey = null;
     e.target.modifiers = undefined;
+    notifyRecorded(e.target);
     e.preventDefault();
     e.stopPropagation();
     return;
@@ -403,6 +404,7 @@ function recordKeyPress(e) {
     e.target.keyCode = null;
     e.target.displayKey = null;
     e.target.modifiers = undefined;
+    notifyRecorded(e.target);
     e.preventDefault();
     e.stopPropagation();
     return;
@@ -456,8 +458,59 @@ function recordKeyPress(e) {
     showWarning(e.target, 'Some Cmd/Meta combinations are intercepted by the OS and may not work.');
   }
 
+  notifyRecorded(e.target);
   e.preventDefault();
   e.stopPropagation();
+}
+
+/**
+ * Record a mouse wheel direction as a shortcut.
+ *
+ * A field records the wheel only while it is focused and the pointer is over
+ * it, which is where the pointer already is after the click that focused it.
+ * Everywhere else the wheel keeps scrolling the options page.
+ *
+ * The result is an ordinary binding whose `code` is WheelUp or WheelDown and
+ * which has no keyCode, so it round-trips through createKeyBindings and
+ * storage like a recorded key.
+ */
+function recordWheel(e) {
+  if (document.activeElement !== e.target) {
+    return;
+  }
+  const input = window.VSC.Constants.wheelInputFromEvent(e);
+  if (!input) {
+    return;
+  }
+
+  e.target.code = input.code;
+  e.target.keyCode = null;
+  e.target.displayKey = window.VSC.Constants.displayKeyFromCode(input.code);
+  e.target.modifiers = input.modifiers;
+
+  e.target.value = formatShortcutDisplay(e.target.displayKey, e.target.modifiers);
+  autoSizeKeyInput(e.target);
+
+  clearWarning(e.target);
+  if (window.VSC.Constants.isTouchpadScroll(e)) {
+    showWarning(
+      e.target,
+      'Touchpad and smooth scrolling are ignored on pages. This shortcut needs a mouse wheel with distinct notches.'
+    );
+  }
+
+  notifyRecorded(e.target);
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+/**
+ * Tell the page a shortcut field changed. Recording sets the field's value
+ * from script, which fires no input event, so without this the Save button
+ * never shows unsaved changes after a shortcut is recorded or cleared.
+ */
+function notifyRecorded(input) {
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function showWarning(input, message) {
@@ -1131,6 +1184,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('keydown', (event) => {
     eventCaller(event, 'customKey', recordKeyPress);
   });
+  document.addEventListener(
+    'wheel',
+    (event) => {
+      eventCaller(event, 'customKey', recordWheel);
+    },
+    { passive: false }
+  );
   document.addEventListener('click', (event) => {
     eventCaller(event, 'removeParent', () => {
       event.target.closest('.row').remove();
