@@ -197,9 +197,108 @@ export function displayKeyFromCode(code) {
   if (punctuation[code]) {
     return punctuation[code];
   }
+  if (WHEEL_LABELS[code]) {
+    return WHEEL_LABELS[code];
+  }
   // Everything else (Space, Backspace, Enter, Escape, Arrow*, F1-F24, Delete, etc.)
   // is already human-readable as-is
   return code;
+}
+
+/**
+ * Mouse wheel as a shortcut input.
+ *
+ * A wheel notch is bound like a key: it has a `code` in the same binding
+ * table, so turning it off, changing its step, or pointing it at another
+ * action is an edit to a shortcut row and not a setting of its own. No key
+ * produces these codes, so keyboard matching can never select a wheel
+ * binding, and versions that predate them simply never fire it.
+ *
+ * Unlike a key, the wheel is only read while the pointer is over a
+ * controller (see ControlsManager.setupWheelHandler): anywhere else it is
+ * the page's scroll.
+ */
+const WHEEL_CODES = Object.freeze({ UP: 'WheelUp', DOWN: 'WheelDown' });
+
+const WHEEL_LABELS = Object.freeze({
+  [WHEEL_CODES.UP]: 'Wheel Up',
+  [WHEEL_CODES.DOWN]: 'Wheel Down',
+});
+
+/**
+ * The scroll distance of a wheel event along whichever axis it moved.
+ * Shift+wheel is delivered as horizontal scroll (deltaX, with deltaY 0) on
+ * most platforms, so a Shift chord has to read the other axis.
+ */
+const wheelDelta = (event) => event.deltaY || event.deltaX || 0;
+
+/**
+ * A wheel event as a shortcut input: the `code` and `modifiers` a binding
+ * stores for it, or null when the event can never be a shortcut.
+ *
+ * The options page records this value and the controller matches against it,
+ * so the two cannot disagree about what was pressed.
+ *
+ * - Rolling the wheel away from the user ("up") is a negative delta.
+ * - Ctrl is never a shortcut: browsers deliver trackpad pinch and Ctrl+wheel
+ *   zoom as ctrl-modified wheel events (#1539).
+ * - `modifiers` follows the binding schema: absent when none is held.
+ * @param {WheelEvent} event
+ * @returns {{code: string, modifiers: (Object|undefined)}|null}
+ */
+export function wheelInputFromEvent(event) {
+  const delta = wheelDelta(event);
+  if (!delta || event.ctrlKey) {
+    return null;
+  }
+  const held = event.altKey || event.shiftKey || event.metaKey;
+  return {
+    code: delta < 0 ? WHEEL_CODES.UP : WHEEL_CODES.DOWN,
+    modifiers: held
+      ? { ctrl: false, alt: !!event.altKey, shift: !!event.shiftKey, meta: !!event.metaKey }
+      : undefined,
+  };
+}
+
+/**
+ * Whether a binding is for this wheel input.
+ *
+ * Modifiers must match exactly, Shift included: a plain wheel binding does
+ * not fire for Alt+wheel, so the two can carry different actions. Keyboard
+ * matching is looser about Shift because Shift changes the character typed;
+ * a wheel has no such ambiguity.
+ * @param {Object} binding - A key binding
+ * @param {{code: string, modifiers: (Object|undefined)}} input
+ * @returns {boolean}
+ */
+export function matchesWheelInput(binding, input) {
+  if (binding.code !== input.code) {
+    return false;
+  }
+  return ['ctrl', 'alt', 'shift', 'meta'].every(
+    (name) => Boolean(binding.modifiers?.[name]) === Boolean(input.modifiers?.[name])
+  );
+}
+
+/**
+ * Pixel distance below which a wheel event is taken for touchpad scrolling.
+ * Chromium and Safari report every device in pixels: a wheel notch is about
+ * 100px, a touchpad frame 1-15px. Firefox reports wheel notches in lines,
+ * which are always accepted.
+ */
+const TOUCHPAD_DELTA_PX = 50;
+
+/**
+ * Whether a wheel event looks like touchpad (or smooth, high-resolution
+ * wheel) scrolling and not a discrete wheel notch. A two-finger scroll is a
+ * stream of small events with momentum; firing an action per event would
+ * make it uncontrollable, so such events never trigger a wheel shortcut.
+ * @param {WheelEvent} event
+ * @returns {boolean}
+ */
+export function isTouchpadScroll(event) {
+  // DOM_DELTA_PIXEL is 0. Read as a literal: this module has no DOM globals.
+  return event.deltaMode === 0 && Math.abs(wheelDelta(event)) < TOUCHPAD_DELTA_PX;
 }
 
 /** All predefined action names, in display order. */
