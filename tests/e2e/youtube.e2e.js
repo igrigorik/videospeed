@@ -116,20 +116,41 @@ export default async function runYouTubeE2ETests() {
     });
 
     await runTest('Extension should handle YouTube player interactions', async () => {
-      // Try pausing and playing video
-      await page.click('video.html5-main-video');
+      // Toggle YouTube play/pause via its native K shortcut rather than clicking
+      // <video> directly: in YouTube's unstarted mode, <video> is offset above
+      // the player behind the masthead search input, and ad overlays can cover
+      // the play button during control-bar transitions (Puppeteer 26 rejects
+      // clicks on occluded targets).
+      const isPaused = () =>
+        page.evaluate(() => document.querySelector('video.html5-main-video')?.paused);
+
+      const pausedInitially = await isPaused();
+      await page.keyboard.press('KeyK');
       await sleep(1000);
+
+      const pausedAfterFirst = await isPaused();
+      assert.true(
+        pausedAfterFirst !== pausedInitially,
+        'K shortcut should toggle YouTube play/pause state'
+      );
 
       // Speed should be maintained across play/pause
-      const speedBeforePause = await getVideoSpeed(page, 'video.html5-main-video');
+      const speedBeforeToggle = await getVideoSpeed(page, 'video.html5-main-video');
 
-      await page.click('video.html5-main-video'); // Play again
+      await page.keyboard.press('KeyK');
       await sleep(1000);
 
-      const speedAfterPlay = await getVideoSpeed(page, 'video.html5-main-video');
+      const pausedAfterSecond = await isPaused();
       assert.equal(
-        speedBeforePause,
-        speedAfterPlay,
+        pausedAfterSecond,
+        pausedInitially,
+        'Second K shortcut should restore YouTube play/pause state'
+      );
+
+      const speedAfterToggle = await getVideoSpeed(page, 'video.html5-main-video');
+      assert.equal(
+        speedBeforeToggle,
+        speedAfterToggle,
         'Speed should be maintained across play/pause'
       );
     });
