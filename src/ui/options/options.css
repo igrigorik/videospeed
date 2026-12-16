@@ -251,7 +251,7 @@ h3 + .row {
 }
 
 .row.customs {
-  grid-template-columns: 180px auto 75px 32px;
+  grid-template-columns: 180px minmax(75px, auto) minmax(75px, auto) 32px;
   justify-content: start;
   margin: 10px 0;
 }
@@ -375,16 +375,8 @@ input[type='text'],
 input[type='number'] {
   padding: 8px 12px;
   min-height: 32px;
-  width: 75px;
+  field-sizing: content;
   text-align: center;
-}
-
-/* Custom key input styling */
-.customKey {
-  color: transparent;
-  text-shadow: 0 0 0 var(--md-on-surface);
-  width: 75px;
-  min-width: 75px;
 }
 
 /* Specific input widths */

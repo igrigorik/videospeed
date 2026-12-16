@@ -364,28 +364,6 @@ function resolveDisplayLabel(binding) {
   return keyCodeAliases[kc] || (kc >= 48 && kc <= 90 ? String.fromCharCode(kc) : `Key ${kc}`);
 }
 
-/**
- * Auto-size a key input to fit chord labels like "Ctrl + Shift + S".
- * Falls back to 75px minimum for simple keys.
- */
-function autoSizeKeyInput(input) {
-  const minWidth = 75;
-  if (!input.value || input.value.length <= 3) {
-    input.style.width = `${minWidth}px`;
-    return;
-  }
-  const span = document.createElement('span');
-  span.style.visibility = 'hidden';
-  span.style.position = 'absolute';
-  span.style.font = getComputedStyle(input).font;
-  span.style.whiteSpace = 'nowrap';
-  span.textContent = input.value;
-  document.body.appendChild(span);
-  const textWidth = span.offsetWidth;
-  document.body.removeChild(span);
-  input.style.width = `${Math.max(minWidth, textWidth + 26)}px`;
-}
-
 function recordKeyPress(e) {
   // Special handling for backspace and escape (via event.code)
   if (e.code === 'Backspace') {
@@ -445,7 +423,6 @@ function recordKeyPress(e) {
 
   // Display formatted shortcut
   e.target.value = formatShortcutDisplay(e.target.displayKey, e.target.modifiers);
-  autoSizeKeyInput(e.target);
 
   // Show contextual warnings for problematic modifier combos
   clearWarning(e.target);
@@ -489,7 +466,6 @@ function recordWheel(e) {
   e.target.modifiers = input.modifiers;
 
   e.target.value = formatShortcutDisplay(e.target.displayKey, e.target.modifiers);
-  autoSizeKeyInput(e.target);
 
   clearWarning(e.target);
   if (window.VSC.Constants.isTouchpadScroll(e)) {
@@ -556,7 +532,6 @@ function inputBlur(e) {
     e.target.value =
       keyCodeAliases[kc] || (kc >= 48 && kc <= 90 ? String.fromCharCode(kc) : `Key ${kc}`);
   }
-  autoSizeKeyInput(e.target);
 }
 
 /**
@@ -569,7 +544,6 @@ function setShortcutInput(input, binding) {
   input.displayKey = binding.displayKey;
   input.modifiers = binding.modifiers;
   input.value = resolveDisplayLabel(binding);
-  autoSizeKeyInput(input);
 }
 
 /**
