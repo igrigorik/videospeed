@@ -3,7 +3,7 @@
   "short_name": "videospeed",
   "version": "0.0.0",
   "manifest_version": 3,
-  "minimum_chrome_version": "111",
+  "minimum_chrome_version": "123",
   "description": "Speed up, slow down, advance and rewind HTML5 audio/video with shortcuts",
   "homepage_url": "https://github.com/igrigorik/videospeed",
   "icons": {
