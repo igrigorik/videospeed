@@ -42,6 +42,7 @@ After `VideoMutationObserver.stop()` nothing is watched, subscribed to or proces
 - **Closed shadow roots** are invisible to page scripts and to VSC.
 - **A shadow root attached later to an element that is already on the page and already defined** (or to a plain element such as a `div`) produces no observable event. Media inside it is found only if a later deep scan or mutation walk passes over it. Covering this would mean patching `Element.prototype.attachShadow` in the page, which VSC does not do.
 - **Which media gets a controller** once found is a separate decision (`SiteHandlerManager.shouldIgnoreVideo`, `MediaElementObserver.isValidMediaElement`).
+- **MediaStream-backed media never gets a controller.** Browsers silently ignore `playbackRate` and `currentTime` on a live `srcObject` stream, so speed and seek controls would be a lie. This covers webcam and WebRTC tiles and players that decode with WebCodecs and feed frames through a stream (Xiaohongshu, #1693). The check runs at attachment, after `loadeddata`; an element that switches to a stream after it already has a controller keeps it.
 
 ## Verification map
 
