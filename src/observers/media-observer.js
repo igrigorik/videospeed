@@ -156,6 +156,16 @@ class MediaElementObserver {
       return false;
     }
 
+    // A MediaStream source (webcam, WebRTC call, canvas capture, or a player
+    // that decodes with WebCodecs and pipes frames through a stream) is live:
+    // browsers silently ignore playbackRate and currentTime on it, with no
+    // ratechange and no error. A controller there would show a speed the
+    // media never plays at, so VSC stays off it (#1693).
+    if (typeof MediaStream === 'function' && media.srcObject instanceof MediaStream) {
+      window.VSC.logger.debug('Media rejected - MediaStream source ignores playbackRate');
+      return false;
+    }
+
     // Let site handler have final say on whether to ignore this video
     if (this.siteHandler.shouldIgnoreVideo(media)) {
       window.VSC.logger.debug('Video ignored by site handler');

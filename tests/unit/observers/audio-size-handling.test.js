@@ -221,6 +221,35 @@ describe('AudioSizeHandling', () => {
     mockDOM.container.removeChild(smallAudio);
   });
 
+  it('rejects media whose source is a MediaStream (#1693)', async () => {
+    const config = window.VSC.videoSpeedConfig;
+    await config.load();
+    const observer = new window.VSC.MediaElementObserver(config, new window.VSC.BaseSiteHandler());
+
+    const OriginalMediaStream = globalThis.MediaStream;
+    class FakeMediaStream {}
+    globalThis.MediaStream = FakeMediaStream;
+    try {
+      const video = document.createElement('video');
+      document.body.appendChild(video);
+      expect(observer.isValidMediaElement(video)).toBe(true);
+
+      Object.defineProperty(video, 'srcObject', {
+        value: new FakeMediaStream(),
+        configurable: true,
+      });
+      expect(observer.isValidMediaElement(video)).toBe(false);
+
+      // Other srcObject kinds (e.g. a worker MediaSourceHandle) still play
+      // through the element's own clock, so playbackRate works on them.
+      Object.defineProperty(video, 'srcObject', { value: {}, configurable: true });
+      expect(observer.isValidMediaElement(video)).toBe(true);
+      video.remove();
+    } finally {
+      globalThis.MediaStream = OriginalMediaStream;
+    }
+  });
+
   it('VideoController should accept all video sizes', async () => {
     const config = window.VSC.videoSpeedConfig;
     await config.load();
