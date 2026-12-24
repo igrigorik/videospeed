@@ -79,16 +79,31 @@ class MediaElementObserver {
     let visited = 0;
     let sliceStart = performance.now();
 
+    const nextElement = (el, root) => {
+      if (el.firstElementChild) {
+        return el.firstElementChild;
+      }
+      for (let cur = el; cur && cur !== root; cur = cur.parentNode) {
+        if (cur.nextElementSibling) {
+          return cur.nextElementSibling;
+        }
+      }
+      return null;
+    };
+
     while (pending.length > 0) {
       const root = pending.pop();
-      const iterator = (root.ownerDocument || root).createNodeIterator(
-        root,
-        NodeFilter.SHOW_ELEMENT
-      );
+      // Walk with direct element links and promote to a live NodeIterator only
+      // if this root pauses mid-walk. Creating a NodeIterator per small shadow
+      // root registers live iterators on Document until GC, slowing DOM removal.
+      let iterator = null;
+      let element = root.nodeType === Node.ELEMENT_NODE ? root : root.firstElementChild;
 
-      for (let element = iterator.nextNode(); element; element = iterator.nextNode()) {
+      while (element) {
         const name = element.localName;
-        if (name === 'video' || (name === 'audio' && audioEnabled)) {
+        if (name === 'vsc-controller') {
+          // Never watch our own controller's shadow root.
+        } else if (name === 'video' || (name === 'audio' && audioEnabled)) {
           onMedia(element);
         } else if (element.shadowRoot) {
           onShadowRoot(element.shadowRoot);
@@ -103,16 +118,39 @@ class MediaElementObserver {
         }
 
         visited += 1;
+        const next = iterator ? null : nextElement(element, root);
         if (
+          (iterator || next) &&
           visited % DEEP_SCAN_CLOCK_INTERVAL === 0 &&
           performance.now() - sliceStart >= DEEP_SCAN_SLICE_MS
         ) {
+          if (!iterator) {
+            iterator = (root.ownerDocument || root).createNodeIterator(
+              root,
+              NodeFilter.SHOW_ELEMENT
+            );
+            for (let cur = iterator.nextNode(); cur && cur !== element;) {
+              cur = iterator.nextNode();
+            }
+          }
           await window.VSC.DomUtils.yieldToPage();
           if (!isActive()) {
             return false;
           }
           sliceStart = performance.now();
+          element = iterator.nextNode();
+          continue;
         }
+
+        element = iterator ? iterator.nextNode() : next;
+      }
+
+      if (pending.length > 0 && performance.now() - sliceStart >= DEEP_SCAN_SLICE_MS) {
+        await window.VSC.DomUtils.yieldToPage();
+        if (!isActive()) {
+          return false;
+        }
+        sliceStart = performance.now();
       }
     }
 

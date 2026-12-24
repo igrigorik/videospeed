@@ -151,5 +151,34 @@ describe('MediaElementObserver.scanDeep', () => {
       expect(finished).toBe(true);
       expect(seen.media).toHaveLength(2);
     });
+
+    it('skips VSC own <vsc-controller> shadow root', async () => {
+      const host = document.createElement('vsc-controller');
+      const root = host.attachShadow({ mode: 'open' });
+      root.appendChild(document.createElement('div'));
+      container.appendChild(host);
+
+      const { seen, report } = collect();
+      await createObserver().scanDeep(container, report);
+
+      expect(seen.shadowRoots).not.toContain(root);
+      expect(seen.customElements).not.toContain('vsc-controller');
+    });
+
+    it('avoids creating live NodeIterators for roots that finish within one slice', async () => {
+      for (let i = 0; i < 20; i += 1) {
+        const host = document.createElement('div');
+        const root = host.attachShadow({ mode: 'open' });
+        root.append(document.createElement('span'), document.createElement('div'));
+        container.appendChild(host);
+      }
+
+      const createIteratorSpy = vi.spyOn(document, 'createNodeIterator');
+      const { seen, report } = collect();
+      await createObserver().scanDeep(container, report);
+
+      expect(seen.shadowRoots).toHaveLength(20);
+      expect(createIteratorSpy).not.toHaveBeenCalled();
+    });
   });
 });

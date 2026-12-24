@@ -673,7 +673,7 @@ describe('MutationObserver', () => {
       );
     }
 
-    it('reports once when a name seen on several elements is defined', async () => {
+    it('reports once when a name seen on several elements upgrades with a shadow root', async () => {
       const onDefinition = vi.fn();
       const observer = createObserver(onDefinition);
       const tag = uniqueTag();
@@ -690,12 +690,61 @@ describe('MutationObserver', () => {
         await settle();
         expect(onDefinition).not.toHaveBeenCalled();
 
-        customElements.define(tag, class extends HTMLElement {});
+        customElements.define(
+          tag,
+          class extends HTMLElement {
+            constructor() {
+              super();
+              this.attachShadow({ mode: 'open' });
+            }
+          }
+        );
         await settle();
 
         expect(onDefinition).toHaveBeenCalledTimes(1);
       } finally {
         document.querySelectorAll(tag).forEach((element) => element.remove());
+      }
+    });
+
+    it('skips rescan when a light-DOM custom element defines without attaching a shadow root', async () => {
+      const onDefinition = vi.fn();
+      const observer = createObserver(onDefinition);
+      const tag = uniqueTag();
+      const el = document.createElement(tag);
+      document.body.appendChild(el);
+
+      try {
+        observer.awaitDefinition(el);
+        customElements.define(tag, class extends HTMLElement {});
+        await settle();
+
+        expect(onDefinition).not.toHaveBeenCalled();
+      } finally {
+        el.remove();
+      }
+    });
+
+    it('still rescans when a custom element was seen inside a shadow root', async () => {
+      const onDefinition = vi.fn();
+      const observer = createObserver(onDefinition);
+      const tag = uniqueTag();
+      const lightEl = document.createElement(tag);
+      const host = document.createElement('div');
+      const shadowEl = document.createElement(tag);
+      host.attachShadow({ mode: 'open' }).appendChild(shadowEl);
+      document.body.append(lightEl, host);
+
+      try {
+        observer.awaitDefinition(lightEl);
+        observer.awaitDefinition(shadowEl);
+        customElements.define(tag, class extends HTMLElement {});
+        await settle();
+
+        expect(onDefinition).toHaveBeenCalledTimes(1);
+      } finally {
+        lightEl.remove();
+        host.remove();
       }
     });
 
@@ -740,6 +789,169 @@ describe('MutationObserver', () => {
       await settle();
 
       expect(onDefinition).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('aria-hidden="false" reveal, dedup, and own UI exclusion', () => {
+    const ariaMutation = (target) => ({
+      type: 'attributes',
+      attributeName: 'aria-hidden',
+      target,
+    });
+
+    const setup = (mediaObserver = null) => {
+      const found = [];
+      const observer = new window.VSC.VideoMutationObserver(
+        { settings: {} },
+        (video) => found.push(video),
+        () => {},
+        mediaObserver
+      );
+      return { observer, found };
+    };
+
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it('leaves media outside the revealed element alone without calling getShadow(document.body)', () => {
+      const { observer, found } = setup();
+      const player = document.createElement('div');
+      const video = document.createElement('video');
+      const remove = vi.fn();
+      const updateVisibility = vi.fn();
+      video.vsc = { remove, updateVisibility };
+      player.appendChild(video);
+
+      const host = document.createElement('div');
+      const tip = document.createElement('div');
+      tip.setAttribute('aria-hidden', 'false');
+      host.attachShadow({ mode: 'open' }).appendChild(tip);
+      document.body.append(player, host);
+
+      const getShadow = vi.spyOn(window.VSC.DomUtils, 'getShadow');
+      try {
+        observer.processMutations([ariaMutation(tip)]);
+        expect(getShadow).not.toHaveBeenCalled();
+      } finally {
+        getShadow.mockRestore();
+      }
+      expect(remove).not.toHaveBeenCalled();
+      expect(updateVisibility).not.toHaveBeenCalled();
+      expect(found).toEqual([]);
+    });
+
+    it('refreshes a healthy connected controller on reveal and rebuilds a detached one', () => {
+      const mediaObserver = { isValidMediaElement: vi.fn(() => true) };
+      const { observer, found } = setup(mediaObserver);
+      const container = document.createElement('div');
+      const healthyVideo = document.createElement('video');
+      const healthyHost = document.createElement('vsc-controller');
+      const healthyRemove = vi.fn();
+      const updateVisibility = vi.fn();
+      healthyVideo.vsc = { div: healthyHost, remove: healthyRemove, updateVisibility };
+
+      const brokenVideo = document.createElement('video');
+      const detachedHost = document.createElement('vsc-controller');
+      const brokenRemove = vi.fn();
+      brokenVideo.vsc = { div: detachedHost, remove: brokenRemove };
+
+      container.append(healthyHost, healthyVideo, brokenVideo);
+      container.setAttribute('aria-hidden', 'false');
+      document.body.appendChild(container);
+
+      observer.processMutations([ariaMutation(container)]);
+
+      expect(healthyRemove).not.toHaveBeenCalled();
+      expect(updateVisibility).toHaveBeenCalledTimes(1);
+      expect(brokenRemove).toHaveBeenCalledTimes(1);
+      expect(found).toEqual([brokenVideo]);
+    });
+
+    it('does not trigger reveal handling for style or class mutations on an aria-hidden="false" element', () => {
+      const { observer, found } = setup();
+      const container = document.createElement('div');
+      const video = document.createElement('video');
+      container.setAttribute('aria-hidden', 'false');
+      container.appendChild(video);
+      document.body.appendChild(container);
+
+      const revealSpy = vi.spyOn(observer, 'processRevealTarget');
+      try {
+        observer.processMutations([
+          { type: 'attributes', attributeName: 'style', target: container },
+          { type: 'attributes', attributeName: 'class', target: container },
+        ]);
+        expect(revealSpy).not.toHaveBeenCalled();
+      } finally {
+        revealSpy.mockRestore();
+      }
+      expect(found).toEqual([]);
+    });
+
+    it("finds the video in the Apple TV+ player's own shadow root once", () => {
+      const { observer, found } = setup();
+      const player = document.createElement('apple-tv-plus-player');
+      const video = document.createElement('video');
+      player.attachShadow({ mode: 'open' }).appendChild(video);
+      document.body.appendChild(player);
+
+      observer.processMutations([
+        { type: 'attributes', attributeName: 'data-focus-method', target: player },
+      ]);
+      expect(found).toEqual([video]);
+
+      const remove = vi.fn();
+      video.vsc = { div: document.createElement('vsc-controller'), remove };
+      observer.processMutations([
+        { type: 'attributes', attributeName: 'data-focus-method', target: player },
+      ]);
+      expect(remove).not.toHaveBeenCalled();
+      expect(found).toEqual([video]);
+    });
+
+    it('deduplicates visibility targets and skips leaf elements within a flush', () => {
+      const mediaObserver = { isValidMediaElement: vi.fn(() => true) };
+      const { observer } = setup(mediaObserver);
+      const container = document.createElement('div');
+      const video = document.createElement('video');
+      const leaf = document.createElement('span');
+      const updateVisibility = vi.fn();
+      video.vsc = { updateVisibility };
+      container.append(video, leaf);
+      document.body.appendChild(container);
+
+      const containerQuery = vi.spyOn(container, 'querySelectorAll');
+      const leafQuery = vi.spyOn(leaf, 'querySelectorAll');
+      try {
+        observer.processMutations([
+          { type: 'attributes', attributeName: 'style', target: container },
+          { type: 'attributes', attributeName: 'class', target: container },
+          { type: 'attributes', attributeName: 'style', target: video },
+          { type: 'attributes', attributeName: 'style', target: leaf },
+        ]);
+        expect(containerQuery).toHaveBeenCalledTimes(1);
+        expect(leafQuery).not.toHaveBeenCalled();
+        expect(updateVisibility).toHaveBeenCalledTimes(1);
+      } finally {
+        containerQuery.mockRestore();
+        leafQuery.mockRestore();
+      }
+    });
+
+    it('never observes or descends into VSC own <vsc-controller> shadow root', () => {
+      const { observer } = setup();
+      const observeShadow = vi.spyOn(observer, 'observeShadowRoot');
+      const host = document.createElement('vsc-controller');
+      host.attachShadow({ mode: 'open' }).appendChild(document.createElement('div'));
+
+      try {
+        observer.checkForVideoAndShadowRoot(host, document.body, true);
+        expect(observeShadow).not.toHaveBeenCalled();
+      } finally {
+        observeShadow.mockRestore();
+        observer.stop();
+      }
     });
   });
 });

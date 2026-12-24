@@ -51,6 +51,9 @@ class VideoMutationObserver {
     // most hyphenated tags on framework pages are never defined, and holding
     // their elements would pin detached DOM for the life of the page.
     this.awaitedDefinitions = new Set();
+    // Subset of awaitedDefinitions also seen inside a shadow root or non-top
+    // frame, where document.getElementsByTagName cannot check upgraded hosts.
+    this.shadowAwaitedDefinitions = new Set();
   }
 
   /**
@@ -184,16 +187,44 @@ class VideoMutationObserver {
       return;
     }
 
-    mutations.forEach((mutation) => {
-      switch (mutation.type) {
-        case 'childList':
-          this.processChildListMutation(mutation);
-          break;
-        case 'attributes':
-          this.processAttributeMutation(mutation);
-          break;
+    const visibilityTargets = new Set();
+    const revealTargets = new Set();
+    const recheckedMedia = new Set();
+
+    for (const mutation of mutations) {
+      if (this.stopped) {
+        return;
       }
-    });
+      if (mutation.type === 'childList') {
+        this.processChildListMutation(mutation);
+      } else if (mutation.type === 'attributes') {
+        const target = mutation.target;
+        if (mutation.attributeName === 'style' || mutation.attributeName === 'class') {
+          visibilityTargets.add(target);
+        }
+        if (
+          target.nodeName === 'APPLE-TV-PLUS-PLAYER' ||
+          (mutation.attributeName === 'aria-hidden' &&
+            target.getAttribute?.('aria-hidden') === 'false')
+        ) {
+          revealTargets.add(target);
+        }
+      }
+    }
+
+    for (const target of visibilityTargets) {
+      if (this.stopped) {
+        return;
+      }
+      this.handleVisibilityChanges(target, recheckedMedia);
+    }
+
+    for (const target of revealTargets) {
+      if (this.stopped) {
+        return;
+      }
+      this.processRevealTarget(target, recheckedMedia);
+    }
   }
 
   /**
@@ -235,62 +266,148 @@ class VideoMutationObserver {
   }
 
   /**
-   * Process attribute mutations
+   * Process a single attribute mutation through the unified batch path.
    * @param {MutationRecord} mutation - Mutation record
    * @private
    */
   processAttributeMutation(mutation) {
-    // Handle style and class changes that might affect video visibility
-    if (mutation.attributeName === 'style' || mutation.attributeName === 'class') {
-      this.handleVisibilityChanges(mutation.target);
+    if (mutation) {
+      this.processMutations([mutation]);
+    }
+  }
+
+  /**
+   * Inspect videos inside a revealed element (its light subtree and open
+   * shadow roots, including its own shadow root where Apple TV+ keeps its
+   * <video>). Healthy connected controllers are refreshed in place rather than
+   * torn down; missing or detached controller hosts are attached.
+   * @param {Element} target - Revealed element or <apple-tv-plus-player>
+   * @param {Set<HTMLMediaElement>} [recheckedMedia] - Media already rechecked this flush
+   * @private
+   */
+  processRevealTarget(target, recheckedMedia = null) {
+    if (!target || !target.isConnected) {
+      return;
     }
 
-    // Handle special cases like Apple TV+ player
-    if (
-      (mutation.target.attributes['aria-hidden'] &&
-        mutation.target.attributes['aria-hidden'].value === 'false') ||
-      mutation.target.nodeName === 'APPLE-TV-PLUS-PLAYER'
-    ) {
-      const flattenedNodes = window.VSC.DomUtils.getShadow(document.body);
-      const videoNodes = flattenedNodes.filter((x) => x.tagName === 'VIDEO');
+    const isApplePlayer = target.nodeName === 'APPLE-TV-PLUS-PLAYER';
+    const videoNodes = this.findVideosInSubtree(target);
 
-      for (const node of videoNodes) {
-        // Only add vsc the first time for the apple-tv case
-        if (node.vsc && mutation.target.nodeName === 'APPLE-TV-PLUS-PLAYER') {
-          continue;
+    for (const node of videoNodes) {
+      if (!node.vsc) {
+        this.checkForVideoAndShadowRoot(node, node.parentNode || target, true);
+        continue;
+      }
+      if (isApplePlayer) {
+        continue;
+      }
+      if (node.vsc.div && !node.vsc.div.isConnected) {
+        node.vsc.remove();
+        node.vsc = null;
+        this.checkForVideoAndShadowRoot(node, node.parentNode || target, true);
+      } else if (!recheckedMedia || !recheckedMedia.has(node)) {
+        recheckedMedia?.add(node);
+        if (this.mediaObserver) {
+          this.recheckVideoElement(node);
+        } else {
+          node.vsc.updateVisibility?.();
         }
-
-        if (node.vsc) {
-          node.vsc.remove();
-        }
-
-        this.checkForVideoAndShadowRoot(node, node.parentNode || mutation.target, true);
       }
     }
   }
 
   /**
-   * Handle visibility changes on elements that might contain videos
-   * @param {Element} element - Element that had style/class changes
+   * Collect <video> elements inside `target`, its light descendants, and any
+   * open shadow roots below it (including `target.shadowRoot`).
+   * @param {Element} target
+   * @returns {Array<HTMLVideoElement>}
    * @private
    */
-  handleVisibilityChanges(element) {
+  findVideosInSubtree(target) {
+    const videos = [];
+    if (!target || target.nodeName === 'VSC-CONTROLLER') {
+      return videos;
+    }
+
+    const pending = [target];
+    if (target.shadowRoot) {
+      this.observeShadowRoot(target.shadowRoot);
+      pending.push(target.shadowRoot);
+    }
+
+    while (pending.length > 0) {
+      const root = pending.pop();
+      let element = root.nodeType === Node.ELEMENT_NODE ? root : root.firstElementChild;
+
+      while (element) {
+        const isOwn = element.nodeName === 'VSC-CONTROLLER';
+        if (!isOwn) {
+          if (element.tagName === 'VIDEO') {
+            videos.push(element);
+          }
+          if (element !== target && element.shadowRoot) {
+            this.observeShadowRoot(element.shadowRoot);
+            pending.push(element.shadowRoot);
+          }
+        }
+        if (!isOwn && element.firstElementChild) {
+          element = element.firstElementChild;
+          continue;
+        }
+        while (element && element !== root) {
+          if (element.nextElementSibling) {
+            element = element.nextElementSibling;
+            break;
+          }
+          element = element.parentNode;
+        }
+        if (element === root) {
+          element = null;
+        }
+      }
+    }
+
+    return videos;
+  }
+
+  /**
+   * Handle visibility changes on elements that might contain videos
+   * @param {Element} element - Element that had style/class changes
+   * @param {Set<HTMLMediaElement>} [recheckedMedia] - Media already rechecked this flush
+   * @private
+   */
+  handleVisibilityChanges(element, recheckedMedia = null) {
+    if (!element || !element.isConnected) {
+      return;
+    }
+
     // If the element itself is a video
     if (
       element.tagName === 'VIDEO' ||
       (element.tagName === 'AUDIO' && this.config.settings.audioBoolean)
     ) {
-      this.recheckVideoElement(element);
+      if (!recheckedMedia || !recheckedMedia.has(element)) {
+        recheckedMedia?.add(element);
+        this.recheckVideoElement(element);
+      }
+      return;
+    }
+
+    // Non-media leaf elements cannot contain light-DOM media.
+    if (!element.firstElementChild || !element.querySelectorAll) {
       return;
     }
 
     // Check if element contains videos
     const audioEnabled = this.config.settings.audioBoolean;
     const mediaTagSelector = audioEnabled ? 'video,audio' : 'video';
-    const videos = element.querySelectorAll ? element.querySelectorAll(mediaTagSelector) : [];
+    const videos = element.querySelectorAll(mediaTagSelector);
 
     videos.forEach((video) => {
-      this.recheckVideoElement(video);
+      if (!recheckedMedia || !recheckedMedia.has(video)) {
+        recheckedMedia?.add(video);
+        this.recheckVideoElement(video);
+      }
     });
   }
 
@@ -331,6 +448,11 @@ class VideoMutationObserver {
    * @private
    */
   checkForVideoAndShadowRoot(node, parent, added) {
+    // Never watch or descend into our own controller UI.
+    if (node.nodeName === 'VSC-CONTROLLER') {
+      return;
+    }
+
     // Only proceed with removal if node is missing from DOM
     if (!added && document.body?.contains(node)) {
       return;
@@ -364,22 +486,19 @@ class VideoMutationObserver {
    * @private
    */
   processNodeChildren(node, parent, added) {
-    let children = [];
-
-    // Handle shadow DOM
     if (node.shadowRoot) {
       this.observeShadowRoot(node.shadowRoot);
-      children = Array.from(node.shadowRoot.children);
+      for (let child = node.shadowRoot.firstElementChild; child;) {
+        const next = child.nextElementSibling;
+        this.checkForVideoAndShadowRoot(child, child.parentNode || parent, added);
+        child = next;
+      }
     }
 
-    // Handle regular children
-    if (node.children) {
-      children = [...children, ...Array.from(node.children)];
-    }
-
-    // Process all children
-    for (const child of children) {
+    for (let child = node.firstElementChild; child;) {
+      const next = child.nextElementSibling;
       this.checkForVideoAndShadowRoot(child, child.parentNode || parent, added);
+      child = next;
     }
   }
 
@@ -412,16 +531,14 @@ class VideoMutationObserver {
    * A custom element with no definition yet has no shadow root to watch, and
    * gaining one on upgrade is not a DOM mutation. Ask the registry to say
    * when its name is defined; upgrade runs synchronously inside define(), so
-   * the roots exist by the time onRescanNeeded fires.
+   * if any upgraded element gained an open shadow root (or the tag was seen
+   * inside a shadow root / frame), request a deep scan. Shadowless upgrades
+   * (such as ShadyDOM/Polymer light-DOM components) skip the scan.
    * @param {Element} element - Element met by a scan or a mutation walk
    */
   awaitDefinition(element) {
     const name = element.localName;
-    if (this.stopped || !name || !name.includes('-') || this.awaitedDefinitions.has(name)) {
-      return;
-    }
-    // Our own controller host is hyphenated but never registered.
-    if (name.startsWith('vsc-')) {
+    if (this.stopped || !name || !name.includes('-') || name.startsWith('vsc-')) {
       return;
     }
 
@@ -430,20 +547,51 @@ class VideoMutationObserver {
       return;
     }
 
+    const root = element.getRootNode?.();
+    if (root && root !== document) {
+      this.shadowAwaitedDefinitions.add(name);
+    }
+
+    if (this.awaitedDefinitions.has(name)) {
+      return;
+    }
+
     this.awaitedDefinitions.add(name);
     registry.whenDefined(name).then(
       () => {
         // stop() may have run while the definition was pending.
-        if (this.awaitedDefinitions.delete(name)) {
-          window.VSC.logger.debug(`Custom element <${name}> defined, rescanning`);
-          this.onRescanNeeded();
+        if (!this.awaitedDefinitions.delete(name)) {
+          return;
         }
+        const sawInSubtree = this.shadowAwaitedDefinitions.delete(name);
+        if (!sawInSubtree && !this.hasUpgradedShadowRoot(name)) {
+          return;
+        }
+        window.VSC.logger.debug(`Custom element <${name}> defined, rescanning`);
+        this.onRescanNeeded();
       },
       () => {
         // Hyphenated names that can never be custom elements (font-face,
         // annotation-xml, ...) reject. Nothing to wait for.
+        this.shadowAwaitedDefinitions.delete(name);
       }
     );
+  }
+
+  /**
+   * Whether any light-DOM instance of `name` gained an open shadow root on upgrade.
+   * @param {string} name - Custom element localName
+   * @returns {boolean}
+   * @private
+   */
+  hasUpgradedShadowRoot(name) {
+    const elements = document.getElementsByTagName(name);
+    for (let i = 0; i < elements.length; i += 1) {
+      if (elements[i].shadowRoot) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -471,6 +619,7 @@ class VideoMutationObserver {
     }
     this.watchedShadowRoots = new WeakSet();
     this.awaitedDefinitions.clear();
+    this.shadowAwaitedDefinitions.clear();
 
     window.VSC.logger.debug('Video mutation observer stopped');
   }
