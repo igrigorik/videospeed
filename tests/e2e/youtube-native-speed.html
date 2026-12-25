@@ -1,0 +1,102 @@
+<!doctype html>
+<!--
+  Stand-in for the YouTube watch page, served at https://www.youtube.com/ by
+  youtube-native-speed.e2e.js so the real YouTubeHandler activates offline.
+
+  It reproduces the parts of the live player that matter to speed, as measured
+  on www.youtube.com in December 2026:
+    - the player keeps its OWN rate, which direct video.playbackRate writes
+      do not update;
+    - setPlaybackRate() rounds to 0.05, clamps to 0.25-2 (up to 4 with YouTube
+      Premium), and does nothing when the result equals the player's own rate;
+    - preset buttons set an absolute rate, -/+ step from the player's own rate;
+    - on the watch page the slider commits on `change`, about 50ms after the
+      pointer is released.
+
+  At /embed/ it becomes the embedded player instead, whose speed panel is a
+  different element outside the player and whose slider sets the rate on every
+  `input` while it is being dragged.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>YouTube native speed fixture</title>
+    <style>
+      .html5-video-player {
+        position: relative;
+        width: 640px;
+        height: 360px;
+        background: #222;
+      }
+      video {
+        width: 640px;
+        height: 360px;
+      }
+      .ytp-variable-speed-panel-content,
+      variable-speed-controller-view-model {
+        display: block;
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        width: 320px;
+        padding: 10px;
+        background: #ccc;
+      }
+      .ytp-varispeed-input-slider {
+        width: 300px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="movie_player" class="html5-video-player">
+      <div class="html5-video-container">
+        <video class="html5-main-video" src="/fixture.wav" loop></video>
+      </div>
+      <div class="ytp-variable-speed-panel-content">
+        <input
+          class="ytp-varispeed-input-slider"
+          type="range"
+          min="0.25"
+          max="2"
+          step="0.05"
+          value="1"
+        />
+        <button data-step="-0.05">-</button>
+        <button data-step="0.05">+</button>
+        <button data-rate="1">1.0</button>
+        <button data-rate="1.5">1.5</button>
+        <button data-rate="2">2.0</button>
+      </div>
+    </div>
+    <script>
+      const player = document.getElementById('movie_player');
+      const video = document.querySelector('video');
+      const slider = document.querySelector('.ytp-varispeed-input-slider');
+      let ownRate = 1;
+      player.getPlaybackRate = () => ownRate;
+      player.setPlaybackRate = (rate) => {
+        const next = Math.min(2, Math.max(0.25, Math.round(rate * 20) / 20));
+        if (next === ownRate) return;
+        ownRate = next;
+        video.playbackRate = next;
+      };
+      if (location.pathname.startsWith('/embed/')) {
+        const panel = document.createElement('variable-speed-controller-view-model');
+        panel.append(...document.querySelector('.ytp-variable-speed-panel-content').childNodes);
+        document.querySelector('.ytp-variable-speed-panel-content').remove();
+        document.body.append(panel);
+        slider.addEventListener('input', () => player.setPlaybackRate(Number(slider.value)));
+      } else {
+        slider.addEventListener('change', () => {
+          setTimeout(() => player.setPlaybackRate(Number(slider.value)), 50);
+        });
+      }
+      document.querySelectorAll('button').forEach((button) =>
+        button.addEventListener('click', () => {
+          const { rate, step } = button.dataset;
+          player.setPlaybackRate(rate ? Number(rate) : ownRate + Number(step));
+        })
+      );
+    </script>
+  </body>
+</html>

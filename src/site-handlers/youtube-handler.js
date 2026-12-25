@@ -147,6 +147,45 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
   }
 
   /**
+   * Set the speed through YouTube's player as well as the media element.
+   *
+   * The player keeps its own rate and does not learn about direct
+   * video.playbackRate writes. Left stale, its speed panel shows the wrong
+   * value, steps -/+ from it, and ignores a choice equal to it, so picking
+   * 1.0 after VSC set 1.7 did nothing.
+   *
+   * The player rounds to 0.05 and stops at its menu maximum, so the element
+   * is written last and always gets the exact VSC speed.
+   * @param {HTMLMediaElement} video
+   * @param {number} speed
+   */
+  handleSpeedChange(video, speed) {
+    const player = video.closest?.('.html5-video-player');
+    if (typeof player?.setPlaybackRate === 'function') {
+      try {
+        player.setPlaybackRate(speed);
+      } catch (e) {
+        window.VSC.logger.debug(`YouTube setPlaybackRate failed: ${e.message}`);
+      }
+    }
+    super.handleSpeedChange(video, speed);
+  }
+
+  /**
+   * Whether an event operates YouTube's speed panel: its slider, its -/+
+   * buttons, or a preset. The watch page and the embedded player use
+   * different panels (#1701).
+   * @param {Event} event
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(event) {
+    const control = event.target?.closest?.('button, input[type="range"]');
+    return !!control?.closest(
+      '.ytp-variable-speed-panel-content, variable-speed-controller-view-model'
+    );
+  }
+
+  /**
    * Check if video should be ignored on YouTube
    * @param {HTMLMediaElement} video - Video element
    * @returns {boolean} True if video should be ignored

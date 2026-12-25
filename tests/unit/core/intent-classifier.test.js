@@ -346,3 +346,41 @@ describe('IntentClassifier side-effect 1.0 demotion', () => {
     expect(classifier.classify(context(video, 1.0, 250))).toBe(verdicts().USER_INTENT);
   });
 });
+
+describe('IntentClassifier native speed control evidence', () => {
+  it('keeps the speed from a slider drag longer than the long-press threshold', () => {
+    const classifier = pointerHoldClassifier();
+    const video = document.createElement('video');
+
+    // Measured YouTube order: press, release, change + click, rate ~50ms later.
+    classifier.observePointerDown({ pointerId: 1, timeStamp: 1000 }, video);
+    classifier.observePointerEnd({ pointerId: 1, timeStamp: 2100 });
+    classifier.observeNativeSpeedControl({ timeStamp: 2101 }, video);
+    classifier.observeClick({ timeStamp: 2101 }, video);
+
+    expect(classifier.classify(context(video, 1.7, 2155))).toBe(verdicts().USER_INTENT);
+    expect(classifier.classify(context(video, 2.0, 2155))).toBe(verdicts().USER_INTENT);
+  });
+
+  it('adopts 1.0 from one use, but only for its own media and window', () => {
+    const classifier = new window.VSC.IntentClassifier();
+    const videoA = document.createElement('video');
+    const videoB = document.createElement('video');
+    classifier.observeNativeSpeedControl({ timeStamp: 100 }, videoA);
+
+    expect(classifier.classify(context(videoA, 1.0, 150))).toBe(verdicts().USER_INTENT);
+    expect(classifier.classify(context(videoB, 1.0, 150))).toBe(verdicts().AUTONOMOUS);
+    expect(classifier.classify(context(videoA, 1.0, 500))).toBe(verdicts().AUTONOMOUS);
+
+    classifier.consumeGesture(videoA);
+    expect(classifier.classify(context(videoA, 1.0, 150))).toBe(verdicts().AUTONOMOUS);
+  });
+
+  it('falls back to document scope when the media is unresolved', () => {
+    const classifier = new window.VSC.IntentClassifier();
+    classifier.observeNativeSpeedControl({ timeStamp: 100 });
+
+    const video = document.createElement('video');
+    expect(classifier.classify(context(video, 1.0, 150))).toBe(verdicts().USER_INTENT);
+  });
+});
