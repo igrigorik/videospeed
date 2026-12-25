@@ -72,10 +72,11 @@ class SiteHandlerManager {
    * Handle speed change for current site
    * @param {HTMLMediaElement} video - Video element
    * @param {number} speed - Target speed
+   * @param {{silent?: boolean}} [options]
    */
-  handleSpeedChange(video, speed) {
+  handleSpeedChange(video, speed, options) {
     const handler = this.getCurrentHandler();
-    handler.handleSpeedChange(video, speed);
+    handler.handleSpeedChange(video, speed, options);
   }
 
   /**
@@ -107,6 +108,15 @@ class SiteHandlerManager {
    */
   resolveGestureMedia(event, mediaElements) {
     return this.getCurrentHandler().resolveGestureMedia(event, mediaElements);
+  }
+
+  /**
+   * Whether an event operates the current site's own speed control
+   * @param {Event} event
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(event) {
+    return this.getCurrentHandler().isNativeSpeedControlEvent(event);
   }
 
   /**
