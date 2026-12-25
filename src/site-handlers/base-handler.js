@@ -52,8 +52,11 @@ class BaseSiteHandler {
    * Override to sync with a site's custom player API.
    * @param {HTMLMediaElement} video - Video element
    * @param {number} speed - Target speed
+   * @param {{silent?: boolean}} [_options] - `silent` marks a repeat correction
+   *   that the page must not observe: set the video only, and do not call a
+   *   player API that would announce the change.
    */
-  handleSpeedChange(video, speed) {
+  handleSpeedChange(video, speed, _options) {
     video.playbackRate = speed;
   }
 

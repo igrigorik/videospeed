@@ -70,9 +70,9 @@ describe('handleSpeedChange', () => {
     const spy = vi.spyOn(handler, 'handleSpeedChange');
 
     const video = createMockVideo({ playbackRate: 1.0 });
-    manager.handleSpeedChange(video, 2.5);
+    manager.handleSpeedChange(video, 2.5, { silent: true });
 
-    expect(spy).toHaveBeenCalledWith(video, 2.5);
+    expect(spy).toHaveBeenCalledWith(video, 2.5, { silent: true });
     expect(video.playbackRate).toBe(2.5);
     spy.mockRestore();
   });
@@ -92,7 +92,7 @@ describe('handleSpeedChange', () => {
 
     actionHandler.writeRate(mockVideo, 2.0);
 
-    expect(spy).toHaveBeenCalledWith(mockVideo, 2.0);
+    expect(spy).toHaveBeenCalledWith(mockVideo, 2.0, { silent: false });
     expect(mockVideo.playbackRate).toBe(2.0);
     spy.mockRestore();
   });
@@ -141,7 +141,14 @@ describe('handleSpeedChange', () => {
 
     eventManager.handleRateChange(mockEvent);
 
-    expect(spy).toHaveBeenCalledWith(mockVideo, 2.0);
+    expect(spy).toHaveBeenLastCalledWith(mockVideo, 2.0, { silent: false });
+    expect(mockVideo.playbackRate).toBe(2.0);
+
+    // A second reset in the same fight is corrected silently.
+    mockVideo.playbackRate = 1.0;
+    eventManager.handleRateChange(mockEvent);
+
+    expect(spy).toHaveBeenLastCalledWith(mockVideo, 2.0, { silent: true });
     expect(mockVideo.playbackRate).toBe(2.0);
     spy.mockRestore();
   });

@@ -7,8 +7,9 @@
   on www.youtube.com in December 2026:
     - the player keeps its OWN rate, which direct video.playbackRate writes
       do not update;
-    - setPlaybackRate() rounds to 0.05, clamps to 0.25-2 (up to 4 with YouTube
+    - setPlaybackRate() rounds down to 0.05, clamps to 0.25-2 (up to 4 with YouTube
       Premium), and does nothing when the result equals the player's own rate;
+    - every change of that rate fires onPlaybackRateChange;
     - preset buttons set an absolute rate, -/+ step from the player's own rate;
     - on the watch page the slider commits on `change`, about 50ms after the
       pointer is released.
@@ -75,10 +76,12 @@
       let ownRate = 1;
       player.getPlaybackRate = () => ownRate;
       player.setPlaybackRate = (rate) => {
-        const next = Math.min(2, Math.max(0.25, Math.round(rate * 20) / 20));
+        const next = Math.min(2, Math.max(0.25, Math.floor(rate * 20 + 1e-6) / 20));
         if (next === ownRate) return;
         ownRate = next;
         video.playbackRate = next;
+        // Pages that embed the player hear about it through postMessage.
+        setTimeout(() => player.dispatchEvent(new Event('onPlaybackRateChange')));
       };
       if (location.pathname.startsWith('/embed/')) {
         const panel = document.createElement('variable-speed-controller-view-model');

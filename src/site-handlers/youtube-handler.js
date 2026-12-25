@@ -154,21 +154,25 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
    * value, steps -/+ from it, and ignores a choice equal to it, so picking
    * 1.0 after VSC set 1.7 did nothing.
    *
-   * The player rounds to 0.05 and stops at its menu maximum, so the element
-   * is written last and always gets the exact VSC speed.
+   * The player rounds down to 0.05 and stops at its menu maximum, so the
+   * element is written last and always gets the exact VSC speed.
+   *
+   * setPlaybackRate() also fires onPlaybackRateChange, so a silent write skips
+   * it: a page that answers that event with a reset would win the fight.
    * @param {HTMLMediaElement} video
    * @param {number} speed
+   * @param {{silent?: boolean}} [options]
    */
-  handleSpeedChange(video, speed) {
+  handleSpeedChange(video, speed, options) {
     const player = video.closest?.('.html5-video-player');
-    if (typeof player?.setPlaybackRate === 'function') {
+    if (!options?.silent && typeof player?.setPlaybackRate === 'function') {
       try {
         player.setPlaybackRate(speed);
       } catch (e) {
         window.VSC.logger.debug(`YouTube setPlaybackRate failed: ${e.message}`);
       }
     }
-    super.handleSpeedChange(video, speed);
+    super.handleSpeedChange(video, speed, options);
   }
 
   /**

@@ -88,7 +88,7 @@ The policy is automatic. Reactive-echo isolation is browser-adapter policy, not 
 
 ### Announce once
 
-Every VSC write is announced to the page—its native `ratechange` propagates—except a repeat correction. Within one fight (one media, one authority generation, one fight window) the arbiter announces the first correction and marks every later one `silent`. The adapter stops a silent write's echo at document capture, so nothing downstream of VSC's listener observes it.
+Every VSC write is announced to the page—its native `ratechange` propagates—except a repeat correction. Within one fight (one media, one authority generation, one fight window) the arbiter announces the first correction and marks every later one `silent`. The adapter stops a silent write's echo at document capture, so nothing downstream of VSC's listener observes it. Site handlers receive the flag too, and must not call a player API that announces the change: YouTube's `setPlaybackRate()` fires `onPlaybackRateChange`.
 
 A divergence that follows an announced correction means the page either vetoes what it observes or ignores it. Announcing again can only provoke the veto again, while a silent write leaves a reactive page nothing to answer. This holds VSC's rate against vetoes delivered on a later task, which the causal proof cannot attribute—for example a worker-backed player that clamps every observed rate to its menu range (#1651)—with no per-site configuration. A page that enforces its rate by timer or polling is unaffected and still exhausts the budget.
 

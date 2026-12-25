@@ -72,10 +72,11 @@ class SiteHandlerManager {
    * Handle speed change for current site
    * @param {HTMLMediaElement} video - Video element
    * @param {number} speed - Target speed
+   * @param {{silent?: boolean}} [options]
    */
-  handleSpeedChange(video, speed) {
+  handleSpeedChange(video, speed, options) {
     const handler = this.getCurrentHandler();
-    handler.handleSpeedChange(video, speed);
+    handler.handleSpeedChange(video, speed, options);
   }
 
   /**

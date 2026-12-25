@@ -144,6 +144,23 @@ export default async function runYouTubeNativeSpeedE2ETests() {
       await expectAll(1.6);
     });
 
+    await runTest(
+      'a page that answers every YouTube rate change with 1x does not win',
+      async () => {
+        await openAt(1, EMBED_URL);
+        await page.evaluate(() => {
+          const player = document.getElementById('movie_player');
+          player.addEventListener('onPlaybackRateChange', () => player.setPlaybackRate(1));
+          const video = document.querySelector('video');
+          video.vsc.actionHandler.adjustSpeed(video, 1.7);
+        });
+        await sleep(1000);
+        const { video, badge } = await speeds();
+        assert.equal(video, 1.7, 'video speed');
+        assert.equal(badge, 1.7, 'badge');
+      }
+    );
+
     await runTest('VSC speeds YouTube cannot represent still apply exactly', async () => {
       await openAt(3);
       assert.equal((await speeds()).video, 3, 'above the YouTube maximum');

@@ -125,7 +125,7 @@ describe('YouTubeHandler', () => {
 });
 
 describe('YouTubeHandler native speed panel', () => {
-  /** A player with YouTube's own rate state: rounds, clamps, skips no-ops. */
+  /** A player with YouTube's own rate state: rounds down, clamps, skips no-ops. */
   function buildPlayer() {
     const player = document.createElement('div');
     player.className = 'html5-video-player';
@@ -142,7 +142,7 @@ describe('YouTubeHandler native speed panel', () => {
     let ownRate = 1;
     player.getPlaybackRate = () => ownRate;
     player.setPlaybackRate = (rate) => {
-      const next = Math.min(2, Math.max(0.25, Math.round(rate * 20) / 20));
+      const next = Math.min(2, Math.max(0.25, Math.floor(rate * 20 + 1e-6) / 20));
       if (next !== ownRate) {
         ownRate = next;
         video.playbackRate = next;
@@ -153,7 +153,7 @@ describe('YouTubeHandler native speed panel', () => {
 
   it.each([
     [1.7, 1.7],
-    [1.33, 1.35],
+    [1.33, 1.3],
     [3, 2],
   ])('sets the video to exactly %s and the player to %s', (speed, playerRate) => {
     const { player, video } = buildPlayer();
@@ -162,6 +162,15 @@ describe('YouTubeHandler native speed panel', () => {
 
     expect(video.playbackRate).toBe(speed);
     expect(player.getPlaybackRate()).toBe(playerRate);
+  });
+
+  it('leaves the player alone on a silent write', () => {
+    const { player, video } = buildPlayer();
+
+    new window.VSC.YouTubeHandler().handleSpeedChange(video, 1.7, { silent: true });
+
+    expect(video.playbackRate).toBe(1.7);
+    expect(player.getPlaybackRate()).toBe(1);
   });
 
   it('still sets the video when the player API is missing or throws', () => {
