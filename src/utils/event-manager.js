@@ -112,7 +112,7 @@ class EventManager {
     this.arbitration.classifier.observeInput(event);
 
     // Ignore keydown event if typing in an input box
-    if (this.isTypingContext(this.keyOrigin(event))) {
+    if (this.isTypingContext(this.keyOrigin(event), event.key)) {
       return false;
     }
 
@@ -248,10 +248,17 @@ class EventManager {
   /**
    * Check if user is typing in an input context
    * @param {Element} target - Where the key event came from (see keyOrigin)
+   * @param {string} key - The key pressed
    * @returns {boolean} True if typing context
    * @private
    */
-  isTypingContext(target) {
+  isTypingContext(target, key) {
+    // Players build seek and volume bars from range inputs, which keep focus
+    // after a click. They take no text, only the keys that move them.
+    if (target.nodeName === 'INPUT' && target.type === 'range') {
+      return /^(Arrow|Page|Home$|End$)/.test(key);
+    }
+
     return (
       target.nodeName === 'INPUT' || target.nodeName === 'TEXTAREA' || target.isContentEditable
     );
