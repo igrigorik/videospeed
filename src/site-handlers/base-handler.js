@@ -126,6 +126,17 @@ class BaseSiteHandler {
   }
 
   /**
+   * Whether an event operates the site's own speed control. Such an event is
+   * strong evidence that the next rate change is the user's choice, so match
+   * only controls that set the speed, never general player chrome.
+   * @param {Event} _event - `click`, `input`, or `change`
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(_event) {
+    return false;
+  }
+
+  /**
    * Get site-specific CSS selectors for video containers
    * @returns {Array<string>} CSS selectors
    */

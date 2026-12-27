@@ -110,6 +110,15 @@ class SiteHandlerManager {
   }
 
   /**
+   * Whether an event operates the current site's own speed control
+   * @param {Event} event
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(event) {
+    return this.getCurrentHandler().isNativeSpeedControlEvent(event);
+  }
+
+  /**
    * Get site-declared intent-classifier rule activations
    * @returns {Object|null} Partial rule flags, or null for generic rules
    */

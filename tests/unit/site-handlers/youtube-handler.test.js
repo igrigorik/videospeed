@@ -123,3 +123,35 @@ describe('YouTubeHandler', () => {
     window.history.replaceState({}, '', '/');
   });
 });
+
+describe('YouTubeHandler native speed panel', () => {
+  function buildPlayer() {
+    const player = document.createElement('div');
+    player.className = 'html5-video-player';
+    player.innerHTML = `
+      <video></video>
+      <button class="ytp-play-button"></button>
+      <div class="ytp-variable-speed-panel-content">
+        <input type="range"><button class="preset"><span>1.5</span></button>
+      </div>
+      <variable-speed-controller-view-model>
+        <input class="embed-slider" type="range"><button class="embed-preset"></button>
+      </variable-speed-controller-view-model>`;
+    return { player };
+  }
+
+  it('recognizes only the controls inside the speed panel', () => {
+    const handler = new window.VSC.YouTubeHandler();
+    const { player } = buildPlayer();
+    const matches = (selector) =>
+      handler.isNativeSpeedControlEvent({ target: player.querySelector(selector) });
+
+    expect(matches('input')).toBe(true);
+    expect(matches('.preset span')).toBe(true);
+    expect(matches('.embed-slider')).toBe(true);
+    expect(matches('.embed-preset')).toBe(true);
+    expect(matches('.ytp-play-button')).toBe(false);
+    expect(matches('.ytp-variable-speed-panel-content')).toBe(false);
+    expect(handler.isNativeSpeedControlEvent({ target: document })).toBe(false);
+  });
+});

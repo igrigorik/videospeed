@@ -147,6 +147,20 @@ class YouTubeHandler extends window.VSC.BaseSiteHandler {
   }
 
   /**
+   * Whether an event operates YouTube's speed panel: its slider, its -/+
+   * buttons, or a preset. The watch page and the embedded player use
+   * different panels (#1701).
+   * @param {Event} event
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(event) {
+    const control = event.target?.closest?.('button, input[type="range"]');
+    return !!control?.closest(
+      '.ytp-variable-speed-panel-content, variable-speed-controller-view-model'
+    );
+  }
+
+  /**
    * Check if video should be ignored on YouTube
    * @param {HTMLMediaElement} video - Video element
    * @returns {boolean} True if video should be ignored
