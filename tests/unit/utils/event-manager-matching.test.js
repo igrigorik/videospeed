@@ -154,6 +154,22 @@ describe('EventManager Matching', () => {
       expect(actions).toEqual([{ action: 'faster', value: 0.1 }]);
     });
 
+    it('runs the shortcut on a slider, but leaves it the keys that move it', () => {
+      const { eventManager, actions } = setupEnv([
+        ...FASTER,
+        { action: 'advance', code: 'ArrowRight', keyCode: 39, value: 10 },
+      ]);
+      const slider = mockDOM.container.appendChild(document.createElement('input'));
+      slider.type = 'range';
+
+      eventManager.handleKeydown(makeEvent({ code: 'KeyD', key: 'd', target: slider }));
+      eventManager.handleKeydown(
+        makeEvent({ code: 'ArrowRight', key: 'ArrowRight', target: slider })
+      );
+
+      expect(actions).toEqual([{ action: 'faster', value: 0.1 }]);
+    });
+
     it('cannot see into a closed shadow root: the host is all the page reveals', () => {
       const { eventManager, actions } = setupEnv(FASTER);
       const host = document.createElement('div');
