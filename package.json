@@ -44,7 +44,7 @@
     "jsdom": "^31.3.0",
     "lint-staged": "^17.7.0",
     "prettier": "^3.10.3",
-    "puppeteer": "^26.1.0",
+    "puppeteer": "^26.3.0",
     "vitest": "^5.1.2"
   },
   "engines": {
