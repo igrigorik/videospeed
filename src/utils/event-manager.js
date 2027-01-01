@@ -298,6 +298,16 @@ class EventManager {
       }
       this.arbitration.classifier.observeClick(event, this.resolveGestureMedia(event));
     };
+    // Buttons act on `click`. Sliders apply their value during the drag
+    // (`input`) or on release (`change`), depending on the player.
+    const speedControlHandler = (event) => {
+      if (window.VSC.siteHandlerManager?.isNativeSpeedControlEvent?.(event)) {
+        this.arbitration.classifier.observeNativeSpeedControl(
+          event,
+          this.resolveGestureMedia(event)
+        );
+      }
+    };
     const pointerDownHandler = (event) => {
       if (this.isControllerEvent(event)) {
         return;
@@ -336,6 +346,9 @@ class EventManager {
       this.arbitration.classifier.observeInput(event);
     };
     document.addEventListener('click', clickHandler, true);
+    document.addEventListener('click', speedControlHandler, true);
+    document.addEventListener('input', speedControlHandler, true);
+    document.addEventListener('change', speedControlHandler, true);
     document.addEventListener('pointerdown', pointerDownHandler, true);
     document.addEventListener('pointerup', pointerEndHandler, true);
     document.addEventListener('pointercancel', pointerEndHandler, true);
@@ -353,6 +366,9 @@ class EventManager {
       .get(document)
       .push(
         { type: 'click', handler: clickHandler, useCapture: true },
+        { type: 'click', handler: speedControlHandler, useCapture: true },
+        { type: 'input', handler: speedControlHandler, useCapture: true },
+        { type: 'change', handler: speedControlHandler, useCapture: true },
         { type: 'pointerdown', handler: pointerDownHandler, useCapture: true },
         { type: 'pointerup', handler: pointerEndHandler, useCapture: true },
         { type: 'pointercancel', handler: pointerEndHandler, useCapture: true },

@@ -123,3 +123,83 @@ describe('YouTubeHandler', () => {
     window.history.replaceState({}, '', '/');
   });
 });
+
+describe('YouTubeHandler native speed panel', () => {
+  /** A player with YouTube's own rate state: rounds down, clamps, skips no-ops. */
+  function buildPlayer() {
+    const player = document.createElement('div');
+    player.className = 'html5-video-player';
+    player.innerHTML = `
+      <video></video>
+      <button class="ytp-play-button"></button>
+      <div class="ytp-variable-speed-panel-content">
+        <input type="range"><button class="preset"><span>1.5</span></button>
+      </div>
+      <variable-speed-controller-view-model>
+        <input class="embed-slider" type="range"><button class="embed-preset"></button>
+      </variable-speed-controller-view-model>`;
+    const video = player.querySelector('video');
+    let ownRate = 1;
+    player.getPlaybackRate = () => ownRate;
+    player.setPlaybackRate = (rate) => {
+      const next = Math.min(2, Math.max(0.25, Math.floor(rate * 20 + 1e-6) / 20));
+      if (next !== ownRate) {
+        ownRate = next;
+        video.playbackRate = next;
+      }
+    };
+    return { player, video };
+  }
+
+  it.each([
+    [1.7, 1.7],
+    [1.33, 1.3],
+    [3, 2],
+  ])('sets the video to exactly %s and the player to %s', (speed, playerRate) => {
+    const { player, video } = buildPlayer();
+
+    new window.VSC.YouTubeHandler().handleSpeedChange(video, speed);
+
+    expect(video.playbackRate).toBe(speed);
+    expect(player.getPlaybackRate()).toBe(playerRate);
+  });
+
+  it('leaves the player alone on a silent write', () => {
+    const { player, video } = buildPlayer();
+
+    new window.VSC.YouTubeHandler().handleSpeedChange(video, 1.7, { silent: true });
+
+    expect(video.playbackRate).toBe(1.7);
+    expect(player.getPlaybackRate()).toBe(1);
+  });
+
+  it('still sets the video when the player API is missing or throws', () => {
+    const handler = new window.VSC.YouTubeHandler();
+    const { player, video } = buildPlayer();
+
+    player.setPlaybackRate = () => {
+      throw new Error('player not ready');
+    };
+    handler.handleSpeedChange(video, 1.7);
+    expect(video.playbackRate).toBe(1.7);
+
+    const bare = document.createElement('video');
+    handler.handleSpeedChange(bare, 1.7);
+    expect(bare.playbackRate).toBe(1.7);
+  });
+
+  it('recognizes only the controls inside the speed panel', () => {
+    const handler = new window.VSC.YouTubeHandler();
+    const { player } = buildPlayer();
+    const matches = (selector) =>
+      handler.isNativeSpeedControlEvent({ target: player.querySelector(selector) });
+
+    expect(matches('input')).toBe(true);
+    expect(matches('.preset span')).toBe(true);
+    expect(matches('.embed-slider')).toBe(true);
+    expect(matches('.embed-preset')).toBe(true);
+    expect(matches('.ytp-play-button')).toBe(false);
+    expect(matches('.ytp-variable-speed-panel-content')).toBe(false);
+    expect(handler.isNativeSpeedControlEvent({ target: document })).toBe(false);
+  });
+});

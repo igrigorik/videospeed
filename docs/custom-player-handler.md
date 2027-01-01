@@ -143,7 +143,7 @@ Override this when a site's player has overlays or stacking contexts that would 
 
 These are the core operations. Each method **owns** the operation entirely -- the base class provides the default implementation, and your override replaces it completely.
 
-#### `handleSpeedChange(video, speed)`
+#### `handleSpeedChange(video, speed, options)`
 
 Called whenever the extension sets playback speed. This includes user-initiated speed changes, programmatic changes, and fight-back speed restoration.
 
@@ -157,16 +157,18 @@ handleSpeedChange(video, speed) {
 Override when a site's player maintains its own speed state that must stay in sync with `video.playbackRate`. For example, if a site has a custom player API:
 
 ```js
-handleSpeedChange(video, speed) {
+handleSpeedChange(video, speed, options) {
   video.playbackRate = speed;
   const player = document.querySelector('#custom-player');
-  if (player?.setPlaybackRate) {
+  if (!options?.silent && player?.setPlaybackRate) {
     player.setPlaybackRate(speed);
   }
 }
 ```
 
 **Important:** Your override must always set `video.playbackRate`. The extension reads this property to determine the current speed. If you only call the site's API without setting `video.playbackRate`, the extension will think the speed didn't change.
+
+**Silent writes:** `options.silent` marks a repeat fight-back correction that the page must not observe. Set only `video.playbackRate`, because a player API may announce the change and provoke another reset. See [Announce once](speed-arbitration.md#announce-once).
 
 **When is this called?**
 
@@ -228,7 +230,7 @@ ActionHandler.setSpeed(video, speed, source)
 Done
 ```
 
-When a site externally changes `video.playbackRate` (e.g., the site's own speed controls), the fight-back system detects it and calls `handleSpeedChange` to restore the user's speed. This means your handler's sync logic runs during fight-back too, keeping the site's player in sync.
+When a site externally changes `video.playbackRate` (e.g., the site's own speed controls), the fight-back system detects it and calls `handleSpeedChange` to restore the user's speed. This means your handler's sync logic runs for the first correction of a fight too; later corrections are `silent` and set only the video.
 
 ## Existing handlers
 

@@ -548,7 +548,9 @@ class ActionHandler {
         suppressPropagation: suppressEchoPropagation,
       });
     }
-    window.VSC.siteHandlerManager.handleSpeedChange(video, numericSpeed);
+    window.VSC.siteHandlerManager.handleSpeedChange(video, numericSpeed, {
+      silent: suppressEchoPropagation,
+    });
   }
 
   /**

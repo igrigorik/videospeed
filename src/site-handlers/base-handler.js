@@ -52,8 +52,11 @@ class BaseSiteHandler {
    * Override to sync with a site's custom player API.
    * @param {HTMLMediaElement} video - Video element
    * @param {number} speed - Target speed
+   * @param {{silent?: boolean}} [_options] - `silent` marks a repeat correction
+   *   that the page must not observe: set the video only, and do not call a
+   *   player API that would announce the change.
    */
-  handleSpeedChange(video, speed) {
+  handleSpeedChange(video, speed, _options) {
     video.playbackRate = speed;
   }
 
@@ -123,6 +126,17 @@ class BaseSiteHandler {
    */
   resolveGestureMedia(_event, _mediaElements) {
     return null;
+  }
+
+  /**
+   * Whether an event operates the site's own speed control. Such an event is
+   * strong evidence that the next rate change is the user's choice, so match
+   * only controls that set the speed, never general player chrome.
+   * @param {Event} _event - `click`, `input`, or `change`
+   * @returns {boolean}
+   */
+  isNativeSpeedControlEvent(_event) {
+    return false;
   }
 
   /**

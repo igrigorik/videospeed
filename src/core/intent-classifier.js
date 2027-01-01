@@ -9,7 +9,8 @@
  * classifier mistakes are recoverable, never correct — see the contract doc.
  *
  * Evidence tiers (TARGET_RULES):
- *   STRONG — native speed key, site signature (YT hold/space), or a click
+ *   STRONG — native speed key, the site's own speed control (declared by its
+ *     handler), site signature (YT hold/space), or a click
  *     SEQUENCE (two clicks within CLICK_SEQUENCE_WINDOW_MS, the last
  *     within the gesture window). Real speed menus are always >= 2 clicks
  *     deep, so menu choices — including "Normal" — reach this tier
@@ -130,6 +131,8 @@ class IntentClassifier {
     // A resolved click belongs only to its media key; WeakMap keeps this
     // short-lived evidence from extending the media element's lifetime.
     this.clicksByMedia = new WeakMap();
+    // Use of a site's own speed control, scoped the same way.
+    this.speedControlByMedia = new WeakMap();
     this.lastInputAt = 0; // ANY user input (presence/quiet axis)
     // Unresolved holds preserve the historical document fallback. Resolved
     // holds are isolated per media, exactly like resolved click evidence: a
@@ -217,6 +220,24 @@ class IntentClassifier {
     const ledger = media ? this.getClickLedger(media) : this;
     ledger.prevClickAt = ledger.lastClickAt;
     ledger.lastClickAt = event.timeStamp;
+  }
+
+  /**
+   * The user operated the site's own speed control. This is as explicit as a
+   * native speed key, so it is strong on its own: it needs no click sequence,
+   * may select 1.0, and is not discarded as a long press. A YouTube slider
+   * drag usually lasts longer than LONG_PRESS_CLICK_MS, and without this its
+   * new speed was fought back (#1701).
+   * @param {Event} event
+   * @param {HTMLMediaElement|null} media
+   */
+  observeNativeSpeedControl(event, media = null) {
+    this.lastInputAt = event.timeStamp;
+    if (media) {
+      this.speedControlByMedia.set(media, event.timeStamp);
+    } else {
+      this.lastGestureAt = event.timeStamp;
+    }
   }
 
   /**
@@ -544,8 +565,11 @@ class IntentClassifier {
     );
     // keyIntent is surfaced separately because it is the one evidence kind
     // exempt from side-effect demotion: a native speed shortcut is
-    // unambiguous, while a click sequence merely correlates.
-    const keyIntent = withinWindow(this.lastGestureAt);
+    // unambiguous, while a click sequence merely correlates. A site's own
+    // speed control is equally unambiguous and shares the tier.
+    const keyIntent =
+      withinWindow(this.lastGestureAt) ||
+      withinWindow((ctx.media && this.speedControlByMedia.get(ctx.media)) || 0);
     return {
       clickInWindow,
       keyIntent,
@@ -684,6 +708,7 @@ class IntentClassifier {
     this.prevClickAt = 0;
     if (media) {
       this.clicksByMedia.delete(media);
+      this.speedControlByMedia.delete(media);
       this.clearTemporaryHoldsForMedia(media);
     } else {
       this.clearTemporaryHolds();
@@ -693,6 +718,7 @@ class IntentClassifier {
   /** Release short-lived evidence attached to a removed media element. */
   releaseMedia(media) {
     this.clicksByMedia.delete(media);
+    this.speedControlByMedia.delete(media);
     this.seeksByMedia.delete(media);
     this.mediaInitByMedia.delete(media);
     for (const [pointerId, entry] of this.pointerOwners) {
@@ -716,6 +742,7 @@ class IntentClassifier {
     this.longPressEndAt = 0;
     this.clearTemporaryHolds();
     this.clicksByMedia = new WeakMap();
+    this.speedControlByMedia = new WeakMap();
     this.activePointersByMedia = new WeakMap();
     this.seeksByMedia = new WeakMap();
     this.mediaInitByMedia = new WeakMap();
